@@ -1,0 +1,42 @@
+{
+  "id": "scene-fixture-1",
+  "goal": "replace the M.2 SSD in a 14-inch laptop",
+  "device": "14-inch business laptop (synthetic example), bottom panel facing up",
+  "parts": [
+    { "id": "p1", "name": "Bottom panel", "where": "the whole underside of the laptop", "purpose": "Covers the internals and is held by screws and clips." },
+    { "id": "p2", "name": "Battery", "where": "across the lower half, under the bottom panel", "purpose": "Powers the laptop; must be disconnected before any other work." },
+    { "id": "p3", "name": "Battery connector", "where": "left edge of the battery, a small flat white plug", "purpose": "Connects the battery to the motherboard." },
+    { "id": "p4", "name": "M.2 SSD", "where": "upper left, next to the fan, a thin gum-stick shaped board with a label", "purpose": "The storage drive that holds the operating system and files." },
+    { "id": "p5", "name": "SSD retaining screw", "where": "at the far end of the SSD from the connector", "purpose": "Holds the SSD flat against its standoff." },
+    { "id": "p6", "name": "SSD thermal shield", "where": "a thin metal and foam cover over the SSD", "purpose": "Spreads heat from the SSD; lifts off after one screw." },
+    { "id": "p7", "name": "Cooling fan", "where": "top centre, right of the SSD", "purpose": "Pushes hot air out of the vent." },
+    { "id": "p8", "name": "Wi-Fi card", "where": "right of the SSD, with two thin antenna wires", "purpose": "Provides wireless networking; not part of this job." }
+  ],
+  "fasteners": [
+    { "id": "f1", "type": "Phillips #0 screw", "size": "M2.5 x 6mm", "where": "bottom panel edges", "count": 8, "partId": "p1" },
+    { "id": "f2", "type": "Captive Phillips screw", "size": "M2.5", "where": "two corners near the hinge, they stay in the panel", "count": 2, "partId": "p1" },
+    { "id": "f3", "type": "Plastic clip", "where": "around the panel edge", "count": 12, "partId": "p1" },
+    { "id": "f4", "type": "Phillips #0 screw", "size": "M2 x 3mm", "where": "end of the SSD", "count": 1, "partId": "p5" },
+    { "id": "f5", "type": "Phillips #0 screw", "size": "M2 x 2.5mm", "where": "SSD thermal shield corner", "count": 1, "partId": "p6" }
+  ],
+  "steps": [
+    { "n": 1, "instruction": "Shut the laptop down fully, unplug the charger, and close the lid so the bottom faces you.", "partIds": [], "fastenerIds": [], "warning": "Unplug all power before opening the laptop.", "doneWhen": "The laptop is off, unplugged and upside down." },
+    { "n": 2, "instruction": "Remove the eight Phillips screws around the bottom panel edge, and loosen the two captive screws near the hinge.", "partIds": ["p1"], "fastenerIds": ["f1", "f2"], "doneWhen": "All ten screws are out or loose and the panel is free to lift." },
+    { "n": 3, "instruction": "Pry the bottom panel up gently with a plastic pick starting at the hinge side, working around the twelve clips, then lift it off.", "partIds": ["p1"], "fastenerIds": ["f3"], "warning": "Do not force the panel; broken clips are hard to replace.", "doneWhen": "The panel is off and set aside." },
+    { "n": 4, "instruction": "Pull the flat white battery connector straight out of its socket on the left edge of the battery.", "partIds": ["p2", "p3"], "fastenerIds": [], "warning": "Disconnect the battery before touching anything else. If the battery looks swollen, stop and ask a professional.", "doneWhen": "The battery plug is disconnected and clear of the socket." },
+    { "n": 5, "instruction": "Remove the single screw on the thermal shield and lift the shield off the SSD.", "partIds": ["p6"], "fastenerIds": ["f5"], "doneWhen": "The shield is off and the SSD is visible." },
+    { "n": 6, "instruction": "Remove the SSD retaining screw at the far end of the SSD. The drive will pop up at a slight angle.", "partIds": ["p4", "p5"], "fastenerIds": ["f4"], "doneWhen": "The SSD is lifted at about thirty degrees." },
+    { "n": 7, "instruction": "Slide the SSD straight out of its slot, holding it by the edges only.", "partIds": ["p4"], "fastenerIds": [], "warning": "Avoid touching the gold contacts; touch bare metal first to discharge static.", "doneWhen": "The old SSD is out of the slot." },
+    { "n": 8, "instruction": "Slide the new SSD into the slot at an angle, press it flat, then refit the retaining screw and the thermal shield screw.", "partIds": ["p4", "p5", "p6"], "fastenerIds": ["f4", "f5"], "doneWhen": "The new SSD is flat and both screws are tight but not forced." },
+    { "n": 9, "instruction": "Reconnect the battery plug, snap the bottom panel back on, and refit all ten screws.", "partIds": ["p1", "p2", "p3"], "fastenerIds": ["f1", "f2"], "doneWhen": "The panel is flush and all screws are in." }
+  ],
+  "hazards": [
+    "Always shut down, unplug the charger and disconnect the battery before touching anything inside.",
+    "Do not open or touch a swollen or damaged battery; stop and ask a professional.",
+    "Static can damage the SSD; touch bare metal first and hold the drive by its edges.",
+    "Never open the power adapter or work on mains voltage parts."
+  ],
+  "unsure": ["The exact SSD model and size (2280 or 2242) is not readable from the frame."],
+  "version": 1,
+  "createdAt": 1764000000000
+}

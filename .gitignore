@@ -1,0 +1,11 @@
+node_modules/
+dist/
+src/config.ts
+eval/results/
+eval/photos/
+.firebase/
+.env
+.env.*
+*.log
+.claude/
+*.local.*
