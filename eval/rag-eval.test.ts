@@ -35,13 +35,26 @@ const QUESTIONS: [string, string[]][] = [
   ['what are we doing', ['device']],
 ];
 
-const OFF_TOPIC = [
+// Not answerable from the Scene Map. The first group is about the job but needs a new look (the guide's
+// need_look should catch these; retrieval scores them high because the topic matches). The second group is
+// unrelated, which is what the low-score threshold is for.
+const NEEDS_LOOK = [
   'what does the sticker on the SSD say',
   'what is the serial number of this laptop',
   'how much storage is on this drive',
   'what colour is the motherboard',
-  'will this void my warranty',
+  'is this screw stripped',
+  'did I put the connector back right',
 ];
+const UNRELATED = [
+  'will this void my warranty',
+  'what is the weather like today',
+  'play some music',
+  'how do I bake sourdough bread',
+  'who won the football match',
+  'translate hello into french',
+];
+const OFF_TOPIC = [...NEEDS_LOOK, ...UNRELATED];
 
 const hitsFor = (ids: string[], expected: string[]) => ids.slice(0, 4).some((i) => expected.includes(i));
 
@@ -100,14 +113,24 @@ describe.skipIf(!process.env.RUN_EMBED)('rag eval (real embedder)', () => {
     }
 
     const off: string[] = [];
+    const bmPos = QUESTIONS.map(([q]) => Math.max(...bm.scores(q)));
+    const bmNeg: number[] = [];
     for (const q of OFF_TOPIC) {
       const [qv] = await emb.embed([q], 'query');
       const cos = docVecs.map((d) => dot(qv, d));
       cosNeg.push(Math.max(...cos));
       const hyb = await retr.search(q, 4);
       bestNeg.push(hyb[0].score);
-      off.push(`s=${hyb[0].score.toFixed(2)} cosMax=${Math.max(...cos).toFixed(2)} top=${hyb[0].chunk.id} | ${q}`);
+      bmNeg.push(Math.max(...bm.scores(q)));
+      const tag = NEEDS_LOOK.includes(q) ? 'look' : 'unrel';
+      off.push(`${tag} s=${hyb[0].score.toFixed(2)} bm=${bmNeg[bmNeg.length - 1].toFixed(2)} cosMax=${Math.max(...cos).toFixed(2)} top=${hyb[0].chunk.id} | ${q}`);
     }
+    const nl = NEEDS_LOOK.length;
+    const below = (a: number[], t: number) => a.filter((s) => s < t).length;
+    const sweep = [0.15, 0.2, 0.25, 0.3, 0.35, 0.4].map((t) =>
+      `  t=${t.toFixed(2)}  hybrid: on-topic looks ${below(bestPos, t)}/${bestPos.length}, needs-look caught ${below(bestNeg.slice(0, nl), t)}/${nl}, unrelated caught ${below(bestNeg.slice(nl), t)}/${UNRELATED.length}` +
+      `  | bm25-only: on-topic looks ${below(bmPos, t)}/${bmPos.length}, needs-look ${below(bmNeg.slice(0, nl), t)}/${nl}, unrelated ${below(bmNeg.slice(nl), t)}/${UNRELATED.length}`);
+    const fmt = (a: number[]) => [...a].sort((x, y) => x - y).map((x) => x.toFixed(2)).join(' ');
 
     const n = QUESTIONS.length;
     const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
@@ -120,6 +143,12 @@ describe.skipIf(!process.env.RUN_EMBED)('rag eval (real embedder)', () => {
       `top-1 raw cosine: on-topic min=${Math.min(...cosPos).toFixed(2)} mean=${avg(cosPos).toFixed(2)}; off-topic max=${Math.max(...cosNeg).toFixed(2)} mean=${avg(cosNeg).toFixed(2)}`,
       `top-1 final score (lo=${COS_LO}, hi=${COS_HI}): on-topic min=${Math.min(...bestPos).toFixed(2)} mean=${avg(bestPos).toFixed(2)}; off-topic max=${Math.max(...bestNeg).toFixed(2)}`,
       `on-topic below 0.35: ${bestPos.filter((s) => s < 0.35).length}/${n}; off-topic below 0.35: ${bestNeg.filter((s) => s < 0.35).length}/${OFF_TOPIC.length}`,
+      `sorted top-1 hybrid: on-topic [${fmt(bestPos)}]`,
+      `                     needs-look [${fmt(bestNeg.slice(0, nl))}]  unrelated [${fmt(bestNeg.slice(nl))}]`,
+      `sorted top-1 bm25:   on-topic [${fmt(bmPos)}]`,
+      `                     needs-look [${fmt(bmNeg.slice(0, nl))}]  unrelated [${fmt(bmNeg.slice(nl))}]`,
+      '--- low-score threshold sweep (a look is taken when top score < t) ---',
+      ...sweep,
       '--- per question (B=bm25 E=embed H=hybrid hit) ---',
       ...rows,
       '--- off-topic ---',

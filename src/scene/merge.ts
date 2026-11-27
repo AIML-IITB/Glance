@@ -16,6 +16,7 @@ function uniqueId(prefix: string, wanted: string, used: Set<string>): string {
 export const mergeUpdate: MergeUpdateFn = (scene, update) => {
   const parts: Part[] = scene.parts.map((p) => ({ ...p }));
   const fasteners: Fastener[] = scene.fasteners.map((f) => ({ ...f }));
+  const copyStep = (s: Step): Step => ({ ...s, partIds: [...s.partIds], fastenerIds: [...s.fastenerIds] });
   const partIds = new Set(parts.map((p) => p.id));
   const fastenerIds = new Set(fasteners.map((f) => f.id));
   const partRemap = new Map<string, string>();
@@ -38,17 +39,19 @@ export const mergeUpdate: MergeUpdateFn = (scene, update) => {
     fasteners.push({ ...f, id, partId: f.partId ? (partRemap.get(f.partId) ?? f.partId) : f.partId });
   }
 
+  // New steps: follow renamed ids, drop refs to ids that exist nowhere in the merged scene.
   const newSteps: Step[] = (update.steps ?? []).map((s) => ({
     ...s,
-    partIds: s.partIds.map((id) => partRemap.get(id) ?? id),
-    fastenerIds: s.fastenerIds.map((id) => fastRemap.get(id) ?? id),
+    partIds: [...new Set((s.partIds ?? []).map((id) => partRemap.get(id) ?? id))].filter((id) => partIds.has(id)),
+    fastenerIds: [...new Set((s.fastenerIds ?? []).map((id) => fastRemap.get(id) ?? id))].filter((id) => fastenerIds.has(id)),
   }));
   let steps: Step[];
   const from = update.replaceStepsFrom;
-  if (from !== undefined && from >= 1) {
-    steps = [...scene.steps.filter((s) => s.n < from), ...newSteps];
+  // A replace with no replacement steps would wipe the rest of the plan; treat it as a no-op.
+  if (from !== undefined && from >= 1 && newSteps.length) {
+    steps = [...scene.steps.filter((s) => s.n < from).map(copyStep), ...newSteps];
   } else {
-    steps = [...scene.steps, ...newSteps];
+    steps = [...scene.steps.map(copyStep), ...newSteps];
   }
   steps = steps.map((s, i) => ({ ...s, n: i + 1 }));
 
@@ -57,6 +60,7 @@ export const mergeUpdate: MergeUpdateFn = (scene, update) => {
     parts,
     fasteners,
     steps,
+    hazards: [...scene.hazards],
     unsure: [...new Set([...scene.unsure, ...(update.unsure ?? [])])],
     version: scene.version + 1,
   };

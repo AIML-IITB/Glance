@@ -60,7 +60,9 @@ describe('parsing', () => {
   });
   it('falls back on junk', () => {
     for (const junk of ['', 'not json', '{"action":"dance","say":"x"}', '{"action":"answer"}', '{bad']) {
-      expect(parseGuideReply(junk, 'q')).toEqual({ action: 'need_look', say: 'Let me take a look.', look_for: 'q' });
+      const r = parseGuideReply(junk, 'q');
+      expect(r).toMatchObject({ action: 'need_look', look_for: 'q' });
+      expect(r.say).toMatch(/camera/);
     }
   });
   it('guide maps inferenceSource and survives a throwing text()', async () => {
@@ -89,6 +91,11 @@ describe('shouldLook', () => {
   it('low_score', () => {
     expect(shouldLook({ ...base, hits: [hit(0.1)], reply: r('answer'), question: 'what is the weather' })).toEqual({ look: true, reason: 'low_score' });
     expect(shouldLook({ ...base, hits: [], reply: r('answer'), question: 'hmm' }).reason).toBe('low_score');
+  });
+  it('no low-score look for questions about Glance or small talk', () => {
+    for (const q of ['did you call the cloud', 'are you running on device', 'how do you work', 'thanks', 'is my photo stored']) {
+      expect(shouldLook({ ...base, hits: [hit(0.05)], reply: r('answer'), question: q })).toEqual({ look: false });
+    }
   });
   it('no look for a confident answer', () => {
     expect(shouldLook({ ...base, reply: r('answer'), question: 'what screwdriver do I need' })).toEqual({ look: false });
@@ -175,50 +182,89 @@ describe('session', () => {
     expect(t?.look).toBeUndefined();
   });
 
-  it('ask: need_look looks, merges, re-indexes, speaks the answer', async () => {
-    const { deps, said, session } = setup({ replies: [{ action: 'need_look', say: 'Let me take a look.', look_for: 'connector' }] });
+  it('ask: need_look never captures by itself; it coaches and waits', async () => {
+    const { deps, said, session } = setup({ replies: [{ action: 'need_look', say: 'Hold the connector towards the camera.', look_for: 'connector' }] });
     await session.start(S.goal);
     const t = await session.ask('is this the right connector');
+    expect(deps.camera.capture).toHaveBeenCalledTimes(1); // first look only
+    expect(deps.lookAgain).not.toHaveBeenCalled();
+    expect(t?.look).toBeUndefined();
+    expect(said.at(-1)).toMatch(/Take photo/);
+    expect(session.pendingLook).toMatchObject({ reason: 'model_asked', lookFor: 'connector' });
+  });
+
+  it('takeLook runs the pending look as its own cloud turn', async () => {
+    const { deps, said, session } = setup({ replies: [{ action: 'need_look', say: 'Show me.', look_for: 'connector' }] });
+    await session.start(S.goal);
+    await session.ask('is this the right connector');
+    const t = await session.takeLook();
     expect(deps.lookAgain).toHaveBeenCalledOnce();
     expect((deps.lookAgain as any).mock.calls[0][2].lookFor).toBe('connector');
-    expect(deps.mergeUpdate).toHaveBeenCalled();
     expect(deps.retriever.index).toHaveBeenCalledTimes(2);
     expect(session.state.scene?.version).toBe(2);
-    expect(said.slice(-2)).toEqual(['Let me take a look.', 'That is the battery plug.']);
-    expect(t?.look).toMatchObject({ reason: 'model_asked', ok: true });
+    expect(t).toMatchObject({ source: 'in_cloud', said: 'That is the battery plug.', look: { reason: 'model_asked', ok: true } });
+    expect(said.at(-1)).toBe('That is the battery plug.');
     expect(session.state.looks).toBe(2);
+    expect(session.pendingLook).toBeNull();
   });
 
-  it('step_done advances and looks', async () => {
+  it('saying "ready" takes the pending photo; "no" or a new question drops it', async () => {
+    const a = setup({ replies: [{ action: 'need_look', say: 'Show me.' }] });
+    await a.session.start(S.goal);
+    await a.session.ask('is this right');
+    const t = await a.session.ask('ready');
+    expect(a.deps.lookAgain).toHaveBeenCalledOnce();
+    expect(t?.source).toBe('in_cloud');
+
+    const b = setup({ replies: [{ action: 'need_look', say: 'Show me.' }] });
+    await b.session.start(S.goal);
+    await b.session.ask('is this right');
+    await b.session.ask('no thanks');
+    expect(b.session.pendingLook).toBeNull();
+    expect(b.deps.lookAgain).not.toHaveBeenCalled();
+
+    const c = setup({ replies: [{ action: 'need_look', say: 'Show me.' }, { action: 'answer', say: 'Fine.' }] });
+    await c.session.start(S.goal);
+    await c.session.ask('is this right');
+    await c.session.ask('what screwdriver do I need');
+    expect(c.session.pendingLook).toBeNull();
+    expect(c.deps.lookAgain).not.toHaveBeenCalled();
+  });
+
+  it('step_done advances and offers a check', async () => {
     const { deps, session } = setup({ replies: [{ action: 'step_done', say: 'Great. Next, remove the panel.' }] });
     await session.start(S.goal);
-    const t = await session.ask('I am done with this step');
+    await session.ask('I am done with this step');
     expect(session.state.currentStep).toBe(2);
-    expect(t?.look?.reason).toBe('step_done');
-    expect(deps.lookAgain).toHaveBeenCalledOnce();
+    expect(session.pendingLook?.reason).toBe('step_done');
+    expect(deps.lookAgain).not.toHaveBeenCalled();
   });
 
-  it('low score triggers a look', async () => {
-    const { session } = setup({ score: 0.05 });
+  it('low score only suggests a photo quietly', async () => {
+    const { said, session } = setup({ score: 0.05 });
     await session.start(S.goal);
-    const t = await session.ask('something odd');
-    expect(t?.look?.reason).toBe('low_score');
+    await session.ask('something odd');
+    expect(session.pendingLook).toMatchObject({ reason: 'low_score', prompt: '' });
+    expect(said.at(-1)).toBe('A Phillips zero.');
   });
 
   it('respects maxLooks', async () => {
-    const { deps, said, session } = setup({ maxLooks: 1, replies: [{ action: 'need_look', say: 'Let me take a look.' }] });
+    const { deps, said, session } = setup({ maxLooks: 1, replies: [{ action: 'need_look', say: 'Show me.' }] });
     await session.start(S.goal);
-    const t = await session.ask('is this right');
+    await session.ask('is this right');
+    const t = await session.takeLook();
     expect(deps.lookAgain).not.toHaveBeenCalled();
     expect(said.at(-1)).toContain("can't look again");
     expect(t?.look?.ok).toBe(false);
   });
 
   it('look failure is spoken and the loop continues', async () => {
-    const { said, session } = setup({ lookFails: true, replies: [{ action: 'need_look', say: 'Let me take a look.' }, { action: 'answer', say: 'Fine.' }] });
+    const { said, session } = setup({ lookFails: true, replies: [{ action: 'need_look', say: 'Show me.' }, { action: 'answer', say: 'Fine.' }] });
     await session.start(S.goal);
-    const t = await session.ask('is this right');
+    await session.ask('is this right');
+    const t = await session.takeLook();
     expect(t?.look?.ok).toBe(false);
+    expect(t?.source).toBe('rules');
     expect(said.at(-1)).toContain("couldn't take a look");
     await session.ask('what next');
     expect(said.at(-1)).toBe('Fine.');

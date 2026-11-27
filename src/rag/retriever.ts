@@ -40,7 +40,8 @@ export function dot(a: number[], b: number[]): number {
 export function createRetriever(embedder?: Embedder, opts: RetrieverOptions = {}): Retriever {
   const cal0 = calibrationFor(embedder?.name ?? "");
   const lo = opts.cosLo ?? cal0.lo;
-  const hi = opts.cosHi ?? cal0.hi;
+  // Guard against a zero-width calibration window (division by zero -> NaN scores).
+  const hi = Math.max(opts.cosHi ?? cal0.hi, lo + 1e-6);
   const w = opts.embedWeight ?? DEFAULT_EMBED_WEIGHT;
   let chunks: Chunk[] = [];
   let bm25 = new Bm25([]);

@@ -4,10 +4,90 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Glance</title>
+  <meta name="description" content="A hands-free guide for repairs that only looks when it has to.">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <main id="app"><p id="status">Loading…</p></main>
+  <header class="bar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>Glance</h1>
+        <p class="tag">Looks only when it has to.</p>
+      </div>
+    </div>
+    <div class="chips" id="chips" aria-live="polite"></div>
+  </header>
+
+  <main class="layout">
+    <section class="left">
+      <div class="cam" id="cam">
+        <video id="video" autoplay muted playsinline></video>
+        <div class="cam-empty" id="camEmpty">
+          <p>Point a camera at the job.</p>
+          <button id="camBtn" class="btn primary">Start camera</button>
+        </div>
+        <div class="flash" id="flash"></div>
+        <div class="cam-state" id="camState" hidden></div>
+        <div class="countdown" id="countdown" hidden></div>
+        <div class="offer" id="offer" hidden>
+          <p id="offerText"></p>
+          <div class="row">
+            <button id="offerTake" class="btn primary small" type="button">Take photo</button>
+            <button id="offerSkip" class="btn small" type="button">Skip</button>
+          </div>
+        </div>
+      </div>
+
+      <form class="goal" id="goalForm">
+        <label for="goal">What are you fixing?</label>
+        <div class="row">
+          <input id="goal" type="text" placeholder="I want to replace the SSD in this laptop" autocomplete="off">
+          <button id="startBtn" class="btn primary" type="submit">Start</button>
+        </div>
+      </form>
+
+      <div class="counters" id="counters"></div>
+
+      <div class="nano" id="nanoBox" hidden>
+        <p id="nanoText"></p>
+        <button id="nanoBtn" class="btn">Enable on-device model</button>
+        <progress id="nanoProg" max="1" value="0" hidden></progress>
+      </div>
+    </section>
+
+    <section class="mid">
+      <div class="panel-head">
+        <h2>Steps</h2>
+        <div class="step-nav">
+          <button id="prevBtn" class="btn small" title="Previous step">Back</button>
+          <button id="nextBtn" class="btn small" title="Next step">Next</button>
+          <button id="lookBtn" class="btn small" title="Send one photo to the cloud model now">Take photo</button>
+        </div>
+      </div>
+      <ol class="steps" id="steps"><li class="placeholder">Steps appear after the first look.</li></ol>
+      <details class="scene" id="sceneBox">
+        <summary>What Glance saw</summary>
+        <div id="scene"></div>
+      </details>
+    </section>
+
+    <section class="right">
+      <div class="panel-head"><h2>Conversation</h2></div>
+      <div class="transcript" id="transcript" aria-live="polite">
+        <p class="placeholder">Say your goal and press Start. Then hold the mic button, or the space bar, and ask. Glance only sends a photo to the cloud when you press Take photo or say ready.</p>
+      </div>
+      <div class="interim" id="interim"></div>
+      <form class="ask" id="askForm">
+        <button id="micBtn" class="mic" type="button" title="Hold to talk (or hold the space bar)" aria-label="Hold to talk">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg>
+        </button>
+        <input id="askInput" type="text" placeholder="Or type a question…" autocomplete="off">
+        <button class="btn" type="submit">Ask</button>
+      </form>
+    </section>
+  </main>
+
   <script type="module" src="app.js"></script>
 </body>
 </html>

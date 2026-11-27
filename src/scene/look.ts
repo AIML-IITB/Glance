@@ -13,8 +13,9 @@ export interface LookOptions {
 export const DEFAULT_BACKOFF_MS = [3000, 8000, 20000];
 
 function isRetryable(err: unknown): boolean {
-  const e = err as { status?: number; code?: string | number; message?: string };
-  if (e?.status === 429 || e?.status === 503 || e?.code === 429) return true;
+  const e = err as { status?: number; code?: string | number; message?: string; customErrorData?: { status?: number } };
+  const status = e?.status ?? e?.customErrorData?.status;
+  if (status === 429 || status === 500 || status === 503 || e?.code === 429) return true;
   const msg = String(e?.message ?? err).toLowerCase();
   return /\b429\b|too many requests|resource.?exhausted|quota|rate.?limit|\b503\b|overloaded|unavailable|fetch failed|network|timed out|timeout|econnreset|etimedout|enotfound/.test(msg);
 }
@@ -68,8 +69,11 @@ export function parseJsonObject(text: string): Rec {
   throw new Error('The model reply was not valid JSON.');
 }
 
-/** Makes ids unique within the list; blank, malformed or duplicate ids get the next free number. */
-function uniquify<T extends { id: string }>(items: T[], prefix: string): T[] {
+/**
+ * Makes ids unique within the list; blank, malformed or duplicate ids get the next free number.
+ * `remap` records old -> new for renamed ids (first occurrence only) so step references can follow.
+ */
+function uniquify<T extends { id: string }>(items: T[], prefix: string, remap?: Map<string, string>): T[] {
   const used = new Set<string>();
   const re = new RegExp('^' + prefix + '(\\d+)$');
   const nums = items.map((i) => i.id.match(re)).filter((m): m is RegExpMatchArray => !!m).map((m) => Number(m[1]));
@@ -79,13 +83,14 @@ function uniquify<T extends { id: string }>(items: T[], prefix: string): T[] {
     if (!re.test(id) || used.has(id)) {
       while (used.has(prefix + next)) next++;
       id = prefix + next++;
+      if (it.id && !used.has(it.id) && !re.test(it.id) && !remap?.has(it.id)) remap?.set(it.id, id);
     }
     used.add(id);
     return { ...it, id };
   });
 }
 
-function parseParts(raw: unknown): Part[] {
+function parseParts(raw: unknown, remap?: Map<string, string>): Part[] {
   const out: Part[] = [];
   for (const r of asArr(raw)) {
     if (!isRec(r)) continue;
@@ -93,10 +98,10 @@ function parseParts(raw: unknown): Part[] {
     if (!name) continue;
     out.push({ id: asStr(r.id), name, where: asStr(r.where), purpose: asStr(r.purpose) });
   }
-  return uniquify(out, 'p');
+  return uniquify(out, 'p', remap);
 }
 
-function parseFasteners(raw: unknown): Fastener[] {
+function parseFasteners(raw: unknown, remap?: Map<string, string>): Fastener[] {
   const out: Fastener[] = [];
   for (const r of asArr(raw)) {
     if (!isRec(r)) continue;
@@ -109,7 +114,7 @@ function parseFasteners(raw: unknown): Fastener[] {
     if (partId) f.partId = partId;
     out.push(f);
   }
-  return uniquify(out, 'f');
+  return uniquify(out, 'f', remap);
 }
 
 function parseSteps(raw: unknown): Step[] {
@@ -139,15 +144,22 @@ function newId(): string {
 
 export function parseSceneMap(text: string, goal: string): SceneMap {
   const o = parseJsonObject(text);
-  const parts = parseParts(o.parts);
-  const fasteners = parseFasteners(o.fasteners);
+  const partRemap = new Map<string, string>();
+  const fastRemap = new Map<string, string>();
+  const parts = parseParts(o.parts, partRemap);
+  const fasteners = parseFasteners(o.fasteners, fastRemap);
   const partIds = new Set(parts.map((p) => p.id));
   const fastenerIds = new Set(fasteners.map((f) => f.id));
-  for (const f of fasteners) if (f.partId && !partIds.has(f.partId)) delete f.partId;
+  for (const f of fasteners) {
+    if (f.partId) f.partId = partRemap.get(f.partId) ?? f.partId;
+    if (f.partId && !partIds.has(f.partId)) delete f.partId;
+  }
+  const refs = (ids: string[], remap: Map<string, string>, known: Set<string>) =>
+    [...new Set(ids.map((id) => remap.get(id) ?? id))].filter((id) => known.has(id));
   const steps = parseSteps(o.steps).map((s) => ({
     ...s,
-    partIds: s.partIds.filter((id) => partIds.has(id)),
-    fastenerIds: s.fastenerIds.filter((id) => fastenerIds.has(id)),
+    partIds: refs(s.partIds, partRemap, partIds),
+    fastenerIds: refs(s.fastenerIds, fastRemap, fastenerIds),
   }));
   return {
     id: newId(),
@@ -167,29 +179,53 @@ const NO_ANSWER = "I couldn't tell from that picture. Can you show it again?";
 
 export function parseSceneUpdate(text: string): SceneUpdate {
   const o = parseJsonObject(text);
+  const partRemap = new Map<string, string>();
+  const fastRemap = new Map<string, string>();
+  const addParts = parseParts(o.addParts, partRemap);
+  const addFasteners = parseFasteners(o.addFasteners, fastRemap).map((f) =>
+    f.partId ? { ...f, partId: partRemap.get(f.partId) ?? f.partId } : f,
+  );
+  // Step refs may point at parts already in the scene, so they are remapped but not filtered here.
+  const steps = parseSteps(o.steps).map((s) => ({
+    ...s,
+    partIds: [...new Set(s.partIds.map((id) => partRemap.get(id) ?? id))],
+    fastenerIds: [...new Set(s.fastenerIds.map((id) => fastRemap.get(id) ?? id))],
+  }));
   const update: SceneUpdate = {
     answer: asStr(o.answer) || NO_ANSWER,
-    addParts: parseParts(o.addParts),
+    addParts,
     updateParts: asArr(o.updateParts).filter(isRec)
       .map((r) => ({ id: asStr(r.id), name: asStr(r.name), where: asStr(r.where), purpose: asStr(r.purpose) }))
       .filter((p) => p.id),
-    addFasteners: parseFasteners(o.addFasteners),
-    steps: parseSteps(o.steps),
+    addFasteners,
+    steps,
     unsure: asStrArr(o.unsure),
   };
+  // replaceStepsFrom with no replacement steps would silently delete the rest of the plan: ignore it.
   const from = asInt(o.replaceStepsFrom);
-  if (from !== undefined && from >= 1) update.replaceStepsFrom = from;
+  if (from !== undefined && from >= 1 && update.steps.length) update.replaceStepsFrom = from;
   const cur = asInt(o.currentStep);
   if (cur !== undefined && cur >= 1) update.currentStep = cur;
   return update;
 }
 
-export const firstLook: FirstLookFn = async (model, frame, goal, opts?: LookOptions) => {
-  const text = await generate(model, imageThenText(frame, firstLookPrompt(goal)), opts ?? {});
+// Declared as functions (not `const x: FirstLookFn`) so callers and tests can pass `opts`;
+// the contract types only have three parameters, which made the 4th unreachable.
+export async function firstLook(model: ModelLike, frame: Frame, goal: string, opts: LookOptions = {}): Promise<SceneMap> {
+  const text = await generate(model, imageThenText(frame, firstLookPrompt(goal)), opts);
   return parseSceneMap(text, goal);
-};
+}
 
-export const lookAgain: LookAgainFn = async (model, frame, ctx, opts?: LookOptions) => {
-  const text = await generate(model, imageThenText(frame, lookAgainPrompt(ctx)), opts ?? {});
+export async function lookAgain(
+  model: ModelLike,
+  frame: Frame,
+  ctx: Parameters<LookAgainFn>[2],
+  opts: LookOptions = {},
+): Promise<SceneUpdate> {
+  const text = await generate(model, imageThenText(frame, lookAgainPrompt(ctx)), opts);
   return parseSceneUpdate(text);
-};
+}
+
+// Compile-time check that both still satisfy the contracts.
+const _contractCheck: [FirstLookFn, LookAgainFn] = [firstLook, lookAgain];
+void _contractCheck;

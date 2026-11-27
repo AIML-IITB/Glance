@@ -1,8 +1,337 @@
-// Placeholder entry; agent C replaces this with the real app wiring (src/ui/*).
-import { initFirebase, nanoStatus } from './firebase';
+// Glance app wiring: Firebase + camera + scene looks (cloud) + retrieval, guide and voice (device).
+import { initFirebase, nanoStatus, type GlanceFirebase, type NanoStatus } from './firebase';
+import { createCamera } from './camera';
+import { firstLook, lookAgain } from './scene/look';
+import { mergeUpdate } from './scene/merge';
+import { SCENE_MAP_SCHEMA, SCENE_UPDATE_SCHEMA } from './scene/schema';
+import { chunkScene } from './rag/chunk';
+import { createEmbedder } from './rag/embedder';
+import { createRetriever } from './rag/retriever';
+import { guide } from './guide/guide';
+import { GUIDE_SCHEMA } from './guide/schema';
+import { shouldLook } from './guide/shouldLook';
+import { createSession, type GlanceSession } from './guide/session';
+import { createListener } from './voice/listener';
+import { createSpeaker } from './voice/speaker';
+import type { Camera, GuideFn, ModelLike, Retriever } from './contracts';
+import type { Session } from './types';
+import { renderChips, renderCounters, renderScene, renderSteps, renderTranscript, type Chip } from './ui/render';
 
-const out = document.getElementById('status')!;
-out.textContent = 'Starting Firebase…';
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const el = {
+  chips: $('chips'),
+  video: $<HTMLVideoElement>('video'),
+  camEmpty: $('camEmpty'),
+  camBtn: $<HTMLButtonElement>('camBtn'),
+  flash: $('flash'),
+  camState: $('camState'),
+  countdown: $('countdown'),
+  offer: $('offer'),
+  offerText: $('offerText'),
+  offerTake: $<HTMLButtonElement>('offerTake'),
+  offerSkip: $<HTMLButtonElement>('offerSkip'),
+  goalForm: $<HTMLFormElement>('goalForm'),
+  goal: $<HTMLInputElement>('goal'),
+  startBtn: $<HTMLButtonElement>('startBtn'),
+  counters: $('counters'),
+  nanoBox: $('nanoBox'),
+  nanoText: $('nanoText'),
+  nanoBtn: $<HTMLButtonElement>('nanoBtn'),
+  nanoProg: $<HTMLProgressElement>('nanoProg'),
+  steps: $('steps'),
+  scene: $('scene'),
+  transcript: $('transcript'),
+  interim: $('interim'),
+  askForm: $<HTMLFormElement>('askForm'),
+  askInput: $<HTMLInputElement>('askInput'),
+  micBtn: $<HTMLButtonElement>('micBtn'),
+  prevBtn: $<HTMLButtonElement>('prevBtn'),
+  nextBtn: $<HTMLButtonElement>('nextBtn'),
+  lookBtn: $<HTMLButtonElement>('lookBtn'),
+};
+
+// ---------- app state (UI only; the session owns the repair state) ----------
+const ui = {
+  firebase: 'starting' as 'starting' | 'ready' | 'failed',
+  firebaseError: '',
+  nano: 'no-api' as NanoStatus,
+  embedProgress: -1,
+  cameraOn: false,
+  busy: false,
+  pending: null as string | null,
+  listening: false,
+};
+
+let fb: GlanceFirebase | null = null;
+let session: GlanceSession | null = null;
+let retriever: Retriever | null = null;
+const camera = createCamera();
+const speaker = createSpeaker();
+const listener = createListener();
+const embedder = createEmbedder();
+
+// ---------- rendering ----------
+function chips(): Chip[] {
+  const c: Chip[] = [];
+  c.push(ui.firebase === 'ready' ? { label: 'Firebase ready', tone: 'ok' }
+    : ui.firebase === 'failed' ? { label: 'Firebase failed', tone: 'bad', title: ui.firebaseError }
+    : { label: 'Starting Firebase…' });
+  const nano: Record<NanoStatus, Chip> = {
+    available: { label: 'Gemini Nano ready', tone: 'ok' },
+    downloadable: { label: 'Nano not downloaded', tone: 'cloud', title: 'Guide replies use the cloud until you enable it' },
+    downloading: { label: 'Nano downloading…', tone: 'cloud' },
+    unavailable: { label: 'Nano unavailable: cloud guide', tone: 'bad' },
+    'no-api': { label: 'No Nano in this browser: cloud guide', tone: 'bad', title: 'Needs Chrome 138+ on supported hardware' },
+  };
+  c.push(nano[ui.nano]);
+  if (ui.embedProgress >= 0 && ui.embedProgress < 1) c.push({ label: `Loading search model ${Math.round(ui.embedProgress * 100)}%` });
+  else if (retriever && session?.state.scene) {
+    c.push(retriever.mode === 'embeddings' ? { label: 'Search: on-device embeddings', tone: 'ok' } : { label: 'Search: keywords (BM25)', tone: 'ok' });
+  }
+  if (!listener.supported) c.push({ label: 'No speech input: type instead', tone: 'bad' });
+  else if (listener.onDevice) c.push({ label: 'Speech: on device', tone: 'ok' });
+  else c.push({ label: 'Speech: Chrome cloud', tone: 'cloud', title: 'Chrome sends speech audio to Google for recognition on this setup' });
+  c.push(navigator.onLine ? { label: 'Online' } : { label: 'Offline', tone: 'bad' });
+  return c;
+}
+
+function render() {
+  renderChips(el.chips, chips());
+  const s: Session | undefined = session?.state;
+  const maxLooks = fb?.settings.maxLooks ?? 12;
+  renderCounters(el.counters, s ?? { id: '', scene: null, currentStep: 1, turns: [], looks: 0, startedAt: 0 }, maxLooks);
+  if (s) {
+    renderTranscript(el.transcript, s.turns, ui.pending);
+    renderSteps(el.steps, s.scene, s.currentStep);
+    renderScene(el.scene, s.scene);
+  }
+  const started = !!s?.scene;
+  el.startBtn.disabled = ui.busy || ui.firebase !== 'ready' || !ui.cameraOn;
+  el.startBtn.textContent = started ? 'Restart' : 'Start';
+  el.micBtn.disabled = !started || !listener.supported;
+  el.micBtn.classList.toggle('live', ui.listening);
+  for (const b of [el.prevBtn, el.nextBtn, el.lookBtn]) b.disabled = !started || ui.busy;
+  el.camEmpty.hidden = ui.cameraOn;
+  el.camState.hidden = !ui.pending?.startsWith('Looking');
+  const offer = session?.pendingLook ?? null;
+  el.offer.hidden = !offer || ui.busy;
+  el.offerText.textContent = offer
+    ? offer.prompt || "That isn't in my notes. If it's about something you can show me, I can take a photo."
+    : '';
+  el.camState.textContent = ui.pending ?? '';
+
+  const showNano = ui.nano === 'downloadable' || ui.nano === 'downloading';
+  el.nanoBox.hidden = !showNano;
+  el.nanoText.textContent = ui.nano === 'downloading'
+    ? 'Chrome is downloading Gemini Nano. Replies use the cloud until it finishes.'
+    : 'Gemini Nano can run on this computer, but it is not downloaded yet. Replies use the cloud until then.';
+}
+
+const setPending = (p: string | null) => { ui.pending = p; render(); };
+
+// ---------- camera ----------
+el.camBtn.addEventListener('click', async () => {
+  el.camBtn.disabled = true;
+  try {
+    await camera.start(el.video);
+    ui.cameraOn = true;
+  } catch (e) {
+    el.camEmpty.querySelector('p')!.textContent = (e as Error).message;
+  } finally {
+    el.camBtn.disabled = false;
+    render();
+  }
+});
+
+/** Every frame capture flashes the view, so the user sees exactly when a frame leaves the device. */
+const visibleCamera: Camera = {
+  start: (v) => camera.start(v),
+  stop: () => camera.stop(),
+  get active() { return camera.active; },
+  async capture(maxSide) {
+    // A short countdown so the user can get the item into position with both hands.
+    el.countdown.hidden = false;
+    for (const n of [3, 2, 1]) {
+      el.countdown.replaceChildren(String(n), Object.assign(document.createElement('small'), { textContent: 'Hold it steady' }));
+      await new Promise((r) => setTimeout(r, 800));
+    }
+    el.countdown.hidden = true;
+    setPending('Looking at the scene…');
+    el.flash.classList.remove('on');
+    void el.flash.offsetWidth;
+    el.flash.classList.add('on');
+    return camera.capture(maxSide);
+  },
+};
+
+// ---------- session ----------
+function buildSession(f: GlanceFirebase): GlanceSession {
+  // Firebase's Part type wants a `type` field; the SDK adds it at runtime (assignPartType), so ModelLike is safe.
+  const asModel = (m: unknown) => m as ModelLike;
+  const mapModel = asModel(f.sceneModel(SCENE_MAP_SCHEMA));
+  const updateModel = asModel(f.sceneModel(SCENE_UPDATE_SCHEMA));
+  const guideModel = asModel(getGuideModel(f));
+  retriever = createRetriever(embedder, { onProgress: (p) => { ui.embedProgress = p; render(); } });
+
+  // The session passes one scene model; a first look and a look again need different JSON schemas.
+  const guideWithStatus: GuideFn = async (model, input) => {
+    setPending('Thinking…');
+    try {
+      return await guide(model, input);
+    } finally {
+      if (ui.pending === 'Thinking…') setPending(null);
+    }
+  };
+
+  return createSession({
+    camera: visibleCamera,
+    firstLook: (_m, frame, goal) => firstLook(mapModel, frame, goal),
+    lookAgain: (_m, frame, ctx) => lookAgain(updateModel, frame, ctx),
+    mergeUpdate,
+    chunkScene,
+    retriever,
+    guide: guideWithStatus,
+    shouldLook,
+    sceneModel: mapModel,
+    guideModel,
+    speaker,
+    settings: { lowScoreThreshold: f.settings.lowScoreThreshold, maxLooks: f.settings.maxLooks },
+    onUpdate: () => render(),
+  });
+}
+
+let guideModelInstance: ReturnType<GlanceFirebase['guideModel']> | null = null;
+function getGuideModel(f: GlanceFirebase) {
+  guideModelInstance ??= f.guideModel(GUIDE_SCHEMA as unknown as Record<string, unknown>);
+  return guideModelInstance;
+}
+
+async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  if (ui.busy) return undefined;
+  ui.busy = true;
+  render();
+  try {
+    return await fn();
+  } catch (e) {
+    console.error('Glance:', e);
+    return undefined;
+  } finally {
+    ui.busy = false;
+    ui.pending = null;
+    render();
+  }
+}
+
+el.goalForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const goal = el.goal.value.trim() || el.goal.placeholder;
+  if (!fb || !ui.cameraOn) return;
+  speaker.cancel();
+  void embedder.init((p) => { ui.embedProgress = p; render(); }).catch(() => { ui.embedProgress = -1; render(); });
+  session = buildSession(fb);
+  el.transcript.replaceChildren();
+  void run(() => session!.start(goal));
+});
+
+async function ask(text: string) {
+  const q = text.trim();
+  if (!q || !session?.state.scene) return;
+  speaker.cancel();
+  // Show the question straight away, before the guide answers.
+  el.transcript.append(Object.assign(document.createElement('div'), { className: 'msg user', textContent: q }));
+  el.transcript.scrollTop = el.transcript.scrollHeight;
+  await run(() => session!.ask(q));
+}
+
+el.askForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = el.askInput.value;
+  el.askInput.value = '';
+  void ask(q);
+});
+el.prevBtn.addEventListener('click', () => { speaker.cancel(); void run(() => session!.prevStep()); });
+el.nextBtn.addEventListener('click', () => { speaker.cancel(); void run(() => session!.nextStep()); });
+el.lookBtn.addEventListener('click', () => { speaker.cancel(); void run(() => session!.takeLook()); });
+el.offerTake.addEventListener('click', () => { speaker.cancel(); void run(() => session!.takeLook()); });
+el.offerSkip.addEventListener('click', () => { session?.skipLook(); });
+
+// ---------- push to talk (mic button or held space bar) ----------
+let heard: string[] = [];
+let submitTimer: ReturnType<typeof setTimeout> | undefined;
+
+function pressTalk() {
+  if (ui.listening || el.micBtn.disabled || ui.busy) return;
+  speaker.cancel(); // barge in: stop Glance talking so the mic doesn't hear it
+  clearTimeout(submitTimer);
+  heard = [];
+  ui.listening = true;
+  el.interim.textContent = 'Listening…';
+  render();
+  listener.start({
+    onFinal: (t) => { heard.push(t); el.interim.textContent = heard.join(' '); },
+    onInterim: (t) => { el.interim.textContent = [...heard, t].join(' '); },
+    onError: (m) => { el.interim.textContent = m; },
+  });
+}
+
+function releaseTalk() {
+  if (!ui.listening) return;
+  ui.listening = false;
+  listener.stop();
+  render();
+  // Final results can arrive just after stop(); give them a moment.
+  submitTimer = setTimeout(() => {
+    const q = heard.join(' ').trim();
+    el.interim.textContent = q ? '' : "I didn't catch that. Hold the button while you speak.";
+    if (q) void ask(q);
+  }, 900);
+}
+
+el.micBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); el.micBtn.setPointerCapture(e.pointerId); pressTalk(); });
+el.micBtn.addEventListener('pointerup', releaseTalk);
+el.micBtn.addEventListener('pointercancel', releaseTalk);
+const typing = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' || e.repeat || typing(e.target)) return;
+  e.preventDefault();
+  pressTalk();
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code !== 'Space' || typing(e.target)) return;
+  e.preventDefault();
+  releaseTalk();
+});
+
+// ---------- Gemini Nano (download must follow a click) ----------
+el.nanoBtn.addEventListener('click', async () => {
+  if (!fb) return;
+  el.nanoBtn.disabled = true;
+  el.nanoProg.hidden = false;
+  ui.nano = 'downloading';
+  render();
+  try {
+    await getGuideModel(fb).initializeDeviceModel((p) => { el.nanoProg.value = p; });
+  } catch (e) {
+    console.warn('Glance: Nano download failed', e);
+  }
+  ui.nano = await nanoStatus();
+  el.nanoBtn.disabled = false;
+  el.nanoProg.hidden = true;
+  render();
+});
+
+// ---------- boot ----------
+window.addEventListener('online', render);
+window.addEventListener('offline', render);
+render();
+// Re-check Nano until it is ready: it may finish downloading in the background or via chrome://on-device-internals.
+async function pollNano() {
+  ui.nano = await nanoStatus();
+  render();
+  if (ui.nano !== 'available' && ui.nano !== 'no-api') setTimeout(pollNano, 5000);
+}
+void pollNano();
 initFirebase()
-  .then(async (fb) => { out.textContent = `Firebase ready. Scene model: ${fb.settings.sceneModel}. Nano: ${await nanoStatus()}`; })
-  .catch((e) => { out.textContent = `Firebase failed: ${e.message}`; });
+  .then((f) => { fb = f; ui.firebase = 'ready'; })
+  .catch((e) => { ui.firebase = 'failed'; ui.firebaseError = (e as Error).message; console.error(e); })
+  .finally(render);

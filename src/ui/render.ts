@@ -1,0 +1,107 @@
+// Pure DOM rendering for Glance. Everything is built with textContent (model output is never parsed as HTML).
+import type { SceneMap, Session, Turn } from '../types';
+
+type Attrs = Record<string, string | boolean | undefined>;
+
+export function h(tag: string, attrs: Attrs = {}, ...kids: (Node | string | null | undefined | false)[]): HTMLElement {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === false) continue;
+    if (k === 'class') el.className = String(v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined && k !== false) el.append(k);
+  return el;
+}
+
+export interface Chip {
+  label: string;
+  tone?: 'ok' | 'cloud' | 'bad';
+  title?: string;
+}
+
+export function renderChips(root: HTMLElement, chips: Chip[]) {
+  root.replaceChildren(...chips.map((c) => h('span', { class: `chip ${c.tone ?? ''}`, title: c.title }, c.label)));
+}
+
+const SOURCE_LABEL: Record<Turn['source'], string> = { on_device: 'on device', in_cloud: 'cloud', rules: 'rules' };
+/** Why a photo was taken. Every photo after the first is taken only when the user says so. */
+const REASON_LABEL: Record<string, string> = {
+  start: 'first look',
+  model_asked: 'photo: Glance asked',
+  user_asked: 'photo: you asked',
+  step_done: 'photo: step check',
+  low_score: 'photo: not in my notes',
+  manual: 'photo: you took it',
+};
+
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+function turnNodes(t: Turn): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  if (t.heard && !t.heard.startsWith('(')) out.push(h('div', { class: 'msg user' }, t.heard));
+  const meta = h('div', { class: 'meta' },
+    h('span', { class: `badge ${t.source}`, title: 'Where the reply was generated' }, SOURCE_LABEL[t.source]),
+    t.look ? h('span', { class: `badge ${t.look.ok ? 'look' : 'fail'}` },
+      `${REASON_LABEL[t.look.reason] ?? 'looked'}${t.look.ok ? '' : ' (failed)'}`) : null,
+    t.ms ? h('span', { class: 'badge time' }, secs(t.ms)) : null,
+  );
+  out.push(h('div', { class: 'msg glance' }, t.said || '…', meta));
+  return out;
+}
+
+export function renderTranscript(root: HTMLElement, turns: Turn[], pending: string | null) {
+  if (!turns.length && !pending) return;
+  const nodes = turns.flatMap(turnNodes);
+  if (pending) nodes.push(h('div', { class: 'msg glance pending' }, pending));
+  const nearBottom = root.scrollHeight - root.scrollTop - root.clientHeight < 80;
+  root.replaceChildren(...nodes);
+  if (nearBottom || pending) root.scrollTop = root.scrollHeight;
+}
+
+export function renderSteps(root: HTMLElement, scene: SceneMap | null, current: number) {
+  if (!scene) return;
+  if (!scene.steps.length) {
+    root.replaceChildren(h('li', { class: 'placeholder' }, 'No steps yet. Ask Glance what to do, or press Look now.'));
+    return;
+  }
+  root.replaceChildren(...[...scene.steps].sort((a, b) => a.n - b.n).map((s) => {
+    const cls = s.n < current ? 'done' : s.n === current ? 'current' : '';
+    return h('li', { class: cls, 'aria-current': s.n === current ? 'step' : undefined },
+      h('span', { class: 'n' }, String(s.n)),
+      h('span', {}, s.instruction),
+      s.warning ? h('span', { class: 'warn' }, `⚠ ${s.warning}`) : null,
+      s.doneWhen ? h('span', { class: 'when' }, `Done when: ${s.doneWhen}`) : null,
+    );
+  }));
+  root.querySelector('li.current')?.scrollIntoView({ block: 'nearest' });
+}
+
+export function renderScene(root: HTMLElement, scene: SceneMap | null) {
+  if (!scene) return;
+  const list = (title: string, items: string[], cls = '') =>
+    items.length ? [h('h3', {}, title), h('ul', { class: cls }, ...items.map((i) => h('li', {}, i)))] : [];
+  const partName = (id?: string) => scene.parts.find((p) => p.id === id)?.name;
+  root.replaceChildren(
+    h('p', {}, h('b', {}, 'Device: '), scene.device),
+    h('p', { class: 'tag' }, `Scene version ${scene.version}`),
+    ...list('Parts', scene.parts.map((p) => `${p.name}: ${p.where}`)),
+    ...list('Fasteners', scene.fasteners.map((f) =>
+      `${f.count} × ${f.type}${f.size ? ` (${f.size})` : ''}, ${f.where}${partName(f.partId) ? `, holds ${partName(f.partId)}` : ''}`)),
+    ...list('Hazards', scene.hazards),
+    ...list('Not sure about', scene.unsure, 'unsure'),
+  );
+}
+
+export function renderCounters(root: HTMLElement, s: Session, maxLooks: number) {
+  const onDevice = s.turns.filter((t) => t.source === 'on_device').length;
+  // Look turns are counted as cloud looks, not as cloud guide replies.
+  const cloudTurns = s.turns.filter((t) => t.source === 'in_cloud' && !t.look).length;
+  const box = (cls: string, n: string, label: string, title: string) =>
+    h('div', { class: `counter ${cls}`, title }, h('b', {}, n), h('span', {}, label));
+  root.replaceChildren(
+    box('cloud', `${s.looks}/${maxLooks}`, 'cloud looks', 'Frames sent to the cloud model (first look included)'),
+    box('device', String(onDevice), 'on-device turns', 'Replies generated by Gemini Nano on this computer'),
+    box('', String(cloudTurns), 'cloud turns', 'Replies that fell back to the cloud because Nano was unavailable'),
+  );
+}

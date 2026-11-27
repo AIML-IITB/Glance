@@ -23,7 +23,8 @@ export interface GlanceSettings {
 export const DEFAULT_SETTINGS: GlanceSettings = {
   sceneModel: 'gemini-3.5-flash-lite',
   guideCloudModel: 'gemini-3.5-flash-lite',
-  lowScoreThreshold: 0.35,
+  // 0.25 from eval/rag-eval (bge-small hybrid): 1/20 answerable questions below it, 6/6 unrelated ones caught.
+  lowScoreThreshold: 0.25,
   maxLooks: 12,
 };
 

@@ -20,12 +20,20 @@ export function createCamera(): Camera {
   let stream: MediaStream | null = null;
   let videoEl: HTMLVideoElement | null = null;
 
+  // Closure (not `this.stop`) so the methods still work when destructured or passed as callbacks.
+  const stop = (): void => {
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    if (videoEl) videoEl.srcObject = null;
+    videoEl = null;
+  };
+
   return {
     async start(video: HTMLVideoElement): Promise<void> {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('This browser cannot use the camera (needs HTTPS or localhost).');
       }
-      this.stop();
+      stop();
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
@@ -41,17 +49,12 @@ export function createCamera(): Camera {
       try {
         await video.play();
       } catch (err) {
-        this.stop();
+        stop();
         throw describeError(err);
       }
     },
 
-    stop(): void {
-      stream?.getTracks().forEach((t) => t.stop());
-      stream = null;
-      if (videoEl) videoEl.srcObject = null;
-      videoEl = null;
-    },
+    stop,
 
     async capture(maxSide = 1280): Promise<Frame> {
       if (!stream || !videoEl) throw new Error('The camera is not running.');

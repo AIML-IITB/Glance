@@ -20,14 +20,39 @@ export interface SessionDeps {
   onUpdate?: (session: Session) => void;
 }
 
+/** A look Glance wants to take. It never captures on its own: the user presses Take photo or says "ready". */
+export interface PendingLook {
+  reason: LookReason;
+  lookFor: string;
+  question: string;
+  /** Spoken (and shown) to the user, or empty for a quiet suggestion (weak search match). */
+  prompt: string;
+}
+
 export interface GlanceSession {
   readonly state: Session;
+  /** The look waiting for the user's go-ahead, if any. */
+  readonly pendingLook: PendingLook | null;
   start(goal: string): Promise<void>;
   ask(text: string): Promise<Turn | null>;
+  /** Takes the pending look, or a general look if none is pending. Always user-initiated. */
+  takeLook(): Promise<Turn | null>;
+  /** Drops the pending look. */
+  skipLook(): void;
+  /** Alias of takeLook (the Look now button). */
   lookNow(): Promise<Turn | null>;
   nextStep(): Promise<void>;
   prevStep(): Promise<void>;
 }
+
+/** How to show something to the camera. Generic on purpose: it works for any object. */
+export const POSITION_TIP =
+  'Hold it steady in front of the camera, close enough to fill most of the picture, with the part you mean facing the camera and in good light.';
+export const GO_AHEAD = 'Press Take photo, or say ready, when you are set.';
+
+/** Short replies that mean "go ahead and take the photo". */
+const READY = /^\s*(ready|i'?m ready|go|go ahead|take it|take the photo|take a photo|take a picture|snap|ok|okay|yes|yep|yeah|sure|now|set)\b[\s.!]*$/i;
+const SKIP = /^\s*(no|nope|skip|cancel|never ?mind|not now|don'?t)\b/i;
 
 const errMsg = (e: unknown) => String((e as any)?.message ?? e);
 
@@ -35,6 +60,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
   const { settings } = deps;
   const state: Session = { id: `s${Date.now().toString(36)}`, scene: null, currentStep: 1, turns: [], looks: 0, startedAt: Date.now() };
   let goal = '';
+  let pending: PendingLook | null = null;
   let queue: Promise<unknown> = Promise.resolve();
 
   const notify = () => {
@@ -68,12 +94,11 @@ export function createSession(deps: SessionDeps): GlanceSession {
     await deps.retriever.index(deps.chunkScene(state.scene));
   }
 
-  /** One look at the current scene. Returns the spoken answer or null on failure/limit (already spoken). */
-  async function doLook(reason: LookReason, lookFor: string, question: string): Promise<{ look: NonNullable<Turn['look']>; answer?: string }> {
-    if (!state.scene) return { look: { reason, ms: 0, ok: false } };
+  /** One cloud look. Returns what to show/say; never speaks by itself. */
+  async function doLook(reason: LookReason, lookFor: string, question: string): Promise<{ look: NonNullable<Turn['look']>; said: string }> {
+    if (!state.scene) return { look: { reason, ms: 0, ok: false }, said: '' };
     if (state.looks >= settings.maxLooks) {
-      await say("I can't look again this session, so I'll go by what I already know.");
-      return { look: { reason, ms: 0, ok: false } };
+      return { look: { reason, ms: 0, ok: false }, said: "I can't look again this session, so I'll go by what I already know." };
     }
     const t0 = Date.now();
     try {
@@ -83,11 +108,24 @@ export function createSession(deps: SessionDeps): GlanceSession {
       state.scene = deps.mergeUpdate(state.scene, update);
       if (update.currentStep) state.currentStep = clampStep(update.currentStep);
       await reindex();
-      return { look: { reason, ms: Date.now() - t0, ok: true }, answer: update.answer };
-    } catch (e) {
-      await say("Sorry, I couldn't take a look just now. Let's carry on with what I know.");
-      return { look: { reason, ms: Date.now() - t0, ok: false } };
+      return { look: { reason, ms: Date.now() - t0, ok: true }, said: update.answer || 'I had a look and updated my notes.' };
+    } catch {
+      return { look: { reason, ms: Date.now() - t0, ok: false }, said: "Sorry, I couldn't take a look just now. Let's carry on with what I know." };
     }
+  }
+
+  /** Runs a look and records it as its own turn, so the cloud's answer has its own badge. */
+  async function lookTurn(reason: LookReason, lookFor: string, question: string): Promise<Turn> {
+    const t0 = Date.now();
+    const r = await doLook(reason, lookFor, question);
+    const turn: Turn = {
+      at: t0, heard: '(look)', said: r.said, action: 'need_look',
+      source: r.look.ok ? 'in_cloud' : 'rules', chunkIds: [], look: r.look, ms: Date.now() - t0,
+    };
+    state.turns.push(turn);
+    notify();
+    if (r.said) await say(r.said);
+    return turn;
   }
 
   async function start(g: string) {
@@ -118,6 +156,18 @@ export function createSession(deps: SessionDeps): GlanceSession {
   async function runAsk(text: string): Promise<Turn | null> {
     const q = text.trim();
     if (!q || !state.scene) return null;
+    if (pending) {
+      if (READY.test(q)) return runTakeLook();
+      if (SKIP.test(q)) {
+        pending = null;
+        const turn: Turn = { at: Date.now(), heard: q, said: 'Okay, no photo.', action: 'answer', source: 'rules', chunkIds: [], ms: 0 };
+        state.turns.push(turn);
+        notify();
+        await say(turn.said);
+        return turn;
+      }
+      pending = null; // a new question replaces the old offer
+    }
     const t0 = Date.now();
     let hits: Hit[] = [];
     try {
@@ -126,7 +176,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
       hits = [];
     }
     const scene = state.scene;
-    const recent = state.turns.slice(-3).map((t) => ({ heard: t.heard, said: t.said }));
+    const recent = state.turns.slice(-3).map((t) => ({ heard: t.heard === '(look)' ? '(user showed the camera)' : t.heard, said: t.said }));
     const { reply, source } = await deps.guide(deps.guideModel, {
       question: q,
       hits,
@@ -144,12 +194,17 @@ export function createSession(deps: SessionDeps): GlanceSession {
     const decision = deps.shouldLook({ reply, question: q, hits, lowScoreThreshold: settings.lowScoreThreshold });
     if (reply.action === 'step_done') state.currentStep = clampStep(state.currentStep + 1);
     if (decision.look) {
-      const r = await doLook(decision.reason ?? 'model_asked', reply.look_for ?? q, q);
-      turn.look = r.look;
-      if (r.answer) {
-        turn.said = `${turn.said} ${r.answer}`.trim();
+      const reason = decision.reason ?? 'model_asked';
+      // A weak search match only gets a quiet suggestion in the UI; the other reasons ask out loud.
+      const tip = reason === 'low_score' ? ''
+        : reason === 'model_asked' ? GO_AHEAD
+        : reason === 'step_done' ? `If you want me to check it, show me. ${POSITION_TIP} ${GO_AHEAD}`
+        : `${POSITION_TIP} ${GO_AHEAD}`;
+      pending = { reason, lookFor: reply.look_for ?? q, question: q, prompt: tip };
+      if (tip) {
+        turn.said = `${turn.said} ${tip}`.trim();
         notify();
-        await say(r.answer);
+        await say(tip);
       }
     }
     turn.ms = Date.now() - t0;
@@ -157,17 +212,17 @@ export function createSession(deps: SessionDeps): GlanceSession {
     return turn;
   }
 
-  async function runLookNow(): Promise<Turn | null> {
+  async function runTakeLook(): Promise<Turn | null> {
     if (!state.scene) return null;
-    const t0 = Date.now();
-    const q = 'Look at what is in front of the camera now.';
-    const r = await doLook('manual', 'what the user is doing now and whether the current step is done', q);
-    const said = r.answer ?? '';
-    const turn: Turn = { at: t0, heard: '(manual look)', said, action: 'need_look', source: 'rules', chunkIds: [], look: r.look, ms: Date.now() - t0 };
-    state.turns.push(turn);
+    const p = pending ?? {
+      reason: 'manual' as LookReason,
+      lookFor: 'what the user is showing now and whether the current step is done',
+      question: 'Look at what is in front of the camera now.',
+      prompt: '',
+    };
+    pending = null;
     notify();
-    if (r.answer) await say(r.answer);
-    return turn;
+    return lookTurn(p.reason, p.lookFor, p.question);
   }
 
   async function moveStep(delta: number) {
@@ -184,7 +239,15 @@ export function createSession(deps: SessionDeps): GlanceSession {
     state,
     start: (g) => serial(() => start(g)),
     ask: (t) => serial(() => runAsk(t)),
-    lookNow: () => serial(runLookNow),
+    get pendingLook() {
+      return pending;
+    },
+    takeLook: () => serial(runTakeLook),
+    skipLook: () => {
+      pending = null;
+      notify();
+    },
+    lookNow: () => serial(runTakeLook),
     nextStep: () => serial(() => moveStep(1)),
     prevStep: () => serial(() => moveStep(-1)),
   };

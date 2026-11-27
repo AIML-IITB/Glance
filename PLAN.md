@@ -10,8 +10,8 @@ Firebase #BuildHybridAI entry. Deadline **Tue 1 Dec 2026, 03:30 IST**. Full cont
 2. `chunkScene(scene)` → chunks (one per step/part/fastener/hazard + device). `Retriever.index(chunks)` embeds them on the device.
 3. User speaks → `Listener` → text. `Retriever.search(text, 4)` → hits.
 4. `guide(model, {question, hits, currentStep, …})` (Gemini Nano, `PREFER_ON_DEVICE`) → `GuideReply {action, say, look_for?}`. `Speaker.say(reply.say)`.
-5. `shouldLook({reply, question, hits, lowScoreThreshold})` → if true: capture a frame, **look again** (cloud) with `look_for` → `SceneUpdate` → `mergeUpdate` → re-chunk, re-index → speak `update.answer`.
-6. `step_done` → `currentStep + 1` (and a look to confirm, by rule).
+5. `shouldLook({reply, question, hits, lowScoreThreshold})` → if true: Glance **proposes** a look and tells the user how to hold the item (`pendingLook`). Nothing is captured until the user presses **Take photo** or says "ready"; then a 3-2-1 countdown, capture, **look again** (cloud) with `look_for` → `SceneUpdate` → `mergeUpdate` → re-chunk, re-index → speak `update.answer` as its own cloud-badged turn.
+6. `step_done` → `currentStep + 1` (and an offer to check it with a photo).
 
 ## Hard rules
 

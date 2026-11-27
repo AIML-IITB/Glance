@@ -5,7 +5,7 @@ import { buildGuidePrompt } from './prompt';
 const ACTIONS: GuideAction[] = ['answer', 'need_look', 'step_done'];
 
 export function parseGuideReply(raw: string, question: string): GuideReply {
-  const fallback: GuideReply = { action: 'need_look', say: 'Let me take a look.', look_for: question };
+  const fallback: GuideReply = { action: 'need_look', say: 'I need to see that. Show it to the camera, facing it, in good light.', look_for: question };
   try {
     let t = String(raw ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
     const a = t.indexOf('{');
