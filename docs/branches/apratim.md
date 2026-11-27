@@ -60,7 +60,14 @@ What this branch adds on top of `main` (commit 5819be6, the first scaffold). Rea
 - **Session:** new `session.lastPhoto` holds `{ frame, at, reason, marks, focus }`. Marks are built from the first scene, or from the update itself, before merge can rename ids, because the boxes belong to that photo.
 - **UI:** `renderPhoto` and `focusIds` in `src/ui/render.ts`. In dev builds, `glance.previewPhoto(photo, focus)` draws a photo without a camera or a cloud call.
 - **Tests:** `tests/photo.test.ts` (11).
-- **Not yet checked with real photos:** whether the model returns good boxes for phone or laptop parts. Check this in the next live test.
+- **Box accuracy eval (`eval/box-eval.test.ts`, 28 Nov):**
+  - **Data:** 7 photos (6 from Wikimedia Commons, see `eval/photos/SOURCES.md`, plus a zoomed-out webcam-style copy), with hand-marked true boxes. `eval/draw_boxes.py` draws the true box in green and the model's box in red.
+  - **First look (gemini-3.5-flash-lite):** every box found had its centre on the right part. IoU (overlap with the true box, 1.0 = perfect) was 0.85 to 0.94 for SSD, RAM, SIM tray, soleplate and the ThinkPad adapter; 0.61 for a small screw; 0.50 to 0.55 for the USB-C port, whose box is too tall; and 0.80 for the small, far-away port. It missed the iron's rating label.
+  - **A dedicated "detect these items" call (box_2d format) was no better overall:** about 0.8 mean IoU, with a worse small screw (0.44). It is not used.
+  - **gemini-3.8-flash** gave 500, 503 and 429 errors, so it was not compared.
+- **Fixed (28 Nov), two bugs that put the highlight in the wrong place:**
+  1. **Look again returned no box for a part Glance already knew** (the port test scored "not found"). The prompt said "do not repeat things already known", which conflicted with "return focus items with a box". The prompt now always returns focus items, including known ones in `updateParts` with the same id. Retested: the port box is back, with its centre on the port.
+  2. **After a local Nano reply, the highlight went to the first part in Nano's notes** (for example "Phone body") instead of the part the question named. `focusIds` now picks the mark whose label shares the most words with the question ("where is the charging port?" picks "USB-C charging port"). Generic words like "screw" or "phone" need a second word to count. It falls back to Nano's top note only when that note is itself a part on the photo.
 
 ### Resume later (saved sessions)
 - **What it does:**

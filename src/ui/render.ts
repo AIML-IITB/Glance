@@ -2,6 +2,7 @@
 import type { SceneMap, Session, Turn } from '../types';
 import { PRICE_SOURCE, type Summary } from './meter';
 import type { LastPhoto } from '../guide/session';
+import { tokenize } from '../rag/bm25';
 
 type Attrs = Record<string, string | boolean | undefined>;
 
@@ -154,17 +155,34 @@ const REASON_SHORT: Record<string, string> = {
   start: 'first look', model_asked: 'Glance asked', user_asked: 'you asked', step_done: 'step check', low_score: 'not in my notes', manual: 'you took it',
 };
 
-/** Which marks to highlight: the cloud's focus right after a look, otherwise the part/fastener Nano's top notes were about. */
+/** Generic words that name no particular part, so they can't pick a box on their own. */
+const VAGUE = new Set(['part', 'thing', 'one', 'piece', 'phone', 'laptop', 'device', 'side', 'top', 'bottom', 'left', 'right', 'screw', 'cable']);
+
+/**
+ * Which marks to highlight.
+ * - Right after a look: the cloud's focus.
+ * - After a local reply: the mark whose label shares the most words with the question ("where is the charging port?"
+ *   lights up "USB-C charging port"). Generic words alone ("screw", "phone") need a second word to count.
+ * - Otherwise: Nano's top note, but only if that top note is itself a part or fastener on this photo.
+ */
 export function focusIds(photo: LastPhoto | null, turns: Turn[]): string[] {
   if (!photo) return [];
   const last = turns.at(-1);
   if (!last || (last.look && last.look.ok)) return photo.focus;
-  const ids = new Set(photo.marks.map((m) => m.id));
-  for (const c of last.chunkIds) {
-    const m = c.match(/^(?:part|fastener):(.+)$/);
-    if (m && ids.has(m[1])) return [m[1]];
+  const q = new Set(tokenize(last.heard));
+  let best: string | null = null;
+  let bestScore = 0;
+  let tie = false;
+  for (const m of photo.marks) {
+    const words = new Set(tokenize(m.label));
+    const shared = [...words].filter((w) => q.has(w));
+    const score = shared.filter((w) => !VAGUE.has(w)).length * 2 + shared.filter((w) => VAGUE.has(w)).length;
+    if (score > bestScore) { best = m.id; bestScore = score; tie = false; }
+    else if (score === bestScore && score > 0) tie = true;
   }
-  return [];
+  if (best && bestScore >= 2 && !tie) return [best];
+  const top = last.chunkIds[0]?.match(/^(?:part|fastener):(.+)$/)?.[1];
+  return top && photo.marks.some((m) => m.id === top) ? [top] : [];
 }
 
 let shownAt = 0;

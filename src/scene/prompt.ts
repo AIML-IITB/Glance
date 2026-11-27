@@ -63,10 +63,10 @@ Reply as JSON:
 - steps: only if the plan must change. With replaceStepsFrom set to a step number, these replace that step and all later ones. Without it, they are appended. Otherwise leave steps empty. Keep each instruction one short spoken sentence.
 - currentStep: the step number the user seems to be on, if the picture shows it. Otherwise 0.
 - unsure: things still unclear.
-- focus: the ids of the parts or fasteners your answer is about (usually one or two). Each one must also appear in addParts, updateParts or addFasteners with box set for THIS picture, so Glance can draw it.
+- focus: the ids of the parts or fasteners your answer is about (usually one or two). ALWAYS return each of them with a box for THIS picture, even if it is already known: a known part goes in updateParts with its same id, name, where and purpose; a new one goes in addParts or addFasteners. Glance draws these boxes on the photo for the user.
 - box (on every part and fastener you return): its bounding box in this picture as [ymin, xmin, ymax, xmax], each from 0 to 1000. Empty array if it is not visible.
 
-Do not repeat things already known. Do not invent what you cannot see.
+Apart from the focus items, do not repeat things already known. Do not invent what you cannot see.
 
 ${SAFETY}
 

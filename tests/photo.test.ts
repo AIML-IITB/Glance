@@ -121,9 +121,23 @@ describe('focusIds', () => {
   it('uses the cloud focus right after a look', () => {
     expect(focusIds(photo, [turn({ look: { reason: 'model_asked', ms: 1, ok: true } })])).toEqual(['p1']);
   });
-  it('otherwise highlights what Nano\'s top notes were about', () => {
-    expect(focusIds(photo, [turn({ chunkIds: ['step:2', 'fastener:f2', 'part:p1'] })])).toEqual(['f2']);
-    expect(focusIds(photo, [turn({ chunkIds: ['step:1', 'hazard:0'] })])).toEqual([]);
+  it('after a local reply, highlights the mark the question names', () => {
+    const p = { ...photo, marks: [
+      { id: 'p1', label: 'Phone body', kind: 'part' as const, box: [1, 1, 9, 9] as [number, number, number, number] },
+      { id: 'p2', label: 'USB-C charging port', kind: 'part' as const, box: [1, 1, 9, 9] as [number, number, number, number] },
+      { id: 'f1', label: 'Pentalobe screws', kind: 'fastener' as const, box: [1, 1, 9, 9] as [number, number, number, number] },
+    ] };
+    // Nano's notes ranked the phone body first; the question names the port.
+    expect(focusIds(p, [turn({ heard: 'where is the charging port on this phone?', chunkIds: ['part:p1', 'part:p2'] })])).toEqual(['p2']);
+    expect(focusIds(p, [turn({ heard: 'which pentalobe screws do I undo', chunkIds: ['step:2'] })])).toEqual(['f1']);
+  });
+  it("falls back to Nano's top note only when it is a part on this photo", () => {
+    expect(focusIds(photo, [turn({ heard: 'what next', chunkIds: ['fastener:f2', 'part:p1'] })])).toEqual(['f2']);
+    expect(focusIds(photo, [turn({ heard: 'what next', chunkIds: ['step:2', 'part:p1'] })])).toEqual([]);
+    expect(focusIds(photo, [turn({ heard: 'is it safe', chunkIds: ['hazard:0'] })])).toEqual([]);
+  });
+  it('a vague word alone does not pick a box', () => {
+    expect(focusIds(photo, [turn({ heard: 'which screw', chunkIds: ['step:1'] })])).toEqual([]);
   });
   it('nothing without a photo', () => {
     expect(focusIds(null, [])).toEqual([]);
