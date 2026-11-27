@@ -19,8 +19,8 @@ The user's goal: "${goal}"
 Build a Scene Map as JSON:
 - goal: the user's goal.
 - device: what the device is, as specifically as you can see (type, size, state such as "bottom cover removed").
-- parts: list the distinct components you can actually see, aim for 6 to 12 (for example battery, SSD or empty M.2 slot, RAM modules or empty slots, Wi-Fi card, fan, heat pipe, CPU, ports, connectors, speakers), including the ones the goal needs. Give each an id p1, p2, ... a plain name, where it is in words, and what it does.
-- fasteners: every fastener you can see in THIS picture, including screws on or next to the parts above, clips, latches and cable connectors. Only list fasteners you can actually see; never add ones you only expect from knowing the model (for example do not list bottom cover screws if the cover is already off). For each: id f1, f2, ... type (for example Phillips #0 screw, Torx T5 screw, plastic clip, ribbon cable latch), size if you can tell (else empty), where, count of that kind, and partId of the part it holds if any.
+- parts: list the distinct components you can actually see, aim for 6 to 12 (for example battery, SSD or empty M.2 slot, RAM modules or empty slots, Wi-Fi card, fan, heat pipe, CPU, ports, connectors, speakers), including the ones the goal needs. Give each an id p1, p2, ... a plain name, where it is in words, what it does, and box: its bounding box in this picture as [ymin, xmin, ymax, xmax], each from 0 to 1000.
+- fasteners: every fastener you can see in THIS picture, including screws on or next to the parts above, clips, latches and cable connectors. Only list fasteners you can actually see; never add ones you only expect from knowing the model (for example do not list bottom cover screws if the cover is already off). For each: id f1, f2, ... type (for example Phillips #0 screw, Torx T5 screw, plastic clip, ribbon cable latch), size if you can tell (else empty), where, count of that kind, partId of the part it holds if any, and box: the bounding box in this picture as [ymin, xmin, ymax, xmax], each from 0 to 1000 (one box around the group if there are several of that kind).
 - steps: ordered steps to reach the goal, numbered from 1. Use 5 to 12 steps. Each instruction is ONE short spoken sentence of at most 25 words. Each has partIds, fastenerIds (ids from above, may be empty), an optional warning, and doneWhen (how the user can tell it is finished). Steps may cover things not visible yet, such as "Remove the bottom panel"; the next looks will fill in the details then.
 - hazards: safety hazards for this job.
 - unsure: things you could not identify with confidence, and what closer view would help.
@@ -63,6 +63,8 @@ Reply as JSON:
 - steps: only if the plan must change. With replaceStepsFrom set to a step number, these replace that step and all later ones. Without it, they are appended. Otherwise leave steps empty. Keep each instruction one short spoken sentence.
 - currentStep: the step number the user seems to be on, if the picture shows it. Otherwise 0.
 - unsure: things still unclear.
+- focus: the ids of the parts or fasteners your answer is about (usually one or two). Each one must also appear in addParts, updateParts or addFasteners with box set for THIS picture, so Glance can draw it.
+- box (on every part and fastener you return): its bounding box in this picture as [ymin, xmin, ymax, xmax], each from 0 to 1000. Empty array if it is not visible.
 
 Do not repeat things already known. Do not invent what you cannot see.
 

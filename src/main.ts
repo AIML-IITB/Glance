@@ -15,7 +15,7 @@ import { createListener } from './voice/listener';
 import { createSpeaker } from './voice/speaker';
 import type { Camera, GuideFn, ModelLike, Retriever } from './contracts';
 import type { Session } from './types';
-import { renderChips, renderCounters, renderSavings, renderScene, renderSteps, renderTranscript, type Chip } from './ui/render';
+import { focusIds, renderChips, renderCounters, renderPhoto, renderSavings, renderScene, renderSteps, renderTranscript, type Chip } from './ui/render';
 import { Meter, metered } from './ui/meter';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -35,6 +35,11 @@ const el = {
   goal: $<HTMLInputElement>('goal'),
   startBtn: $<HTMLButtonElement>('startBtn'),
   counters: $('counters'),
+  camrow: $('camrow'),
+  shot: $('shot'),
+  shotImg: $<HTMLImageElement>('shotImg'),
+  shotMarks: $('shotMarks'),
+  shotCap: $('shotCap'),
   savings: $('savings'),
   nanoBox: $('nanoBox'),
   nanoText: $('nanoText'),
@@ -74,7 +79,15 @@ const embedder = createEmbedder();
 const meter = new Meter();
 meter.onChange(() => render());
 // Dev builds only (dropped from production): lets you inspect the meter from the console as `glance.meter`.
-if (__DEV__) (globalThis as unknown as { glance: unknown }).glance = { meter };
+if (__DEV__) {
+  (globalThis as unknown as { glance: unknown }).glance = {
+    meter,
+    get session() { return session; },
+    /** Renders a photo with boxes without a camera or a cloud call (for checking the layout). */
+    previewPhoto: (photo: Parameters<typeof renderPhoto>[1], focus: string[] = []) =>
+      renderPhoto({ row: el.camrow, fig: el.shot, img: el.shotImg, marks: el.shotMarks, cap: el.shotCap }, photo, focus),
+  };
+}
 
 // ---------- rendering ----------
 function chips(): Chip[] {
@@ -112,6 +125,8 @@ function render() {
     renderSteps(el.steps, s.scene, s.currentStep);
     renderScene(el.scene, s.scene);
   }
+  const photo = session?.lastPhoto ?? null;
+  renderPhoto({ row: el.camrow, fig: el.shot, img: el.shotImg, marks: el.shotMarks, cap: el.shotCap }, photo, focusIds(photo, s?.turns ?? []));
   const started = !!s?.scene;
   el.startBtn.disabled = ui.busy || ui.firebase !== 'ready' || !ui.cameraOn;
   el.startBtn.textContent = started ? 'Restart' : 'Start';
@@ -268,6 +283,8 @@ el.nextBtn.addEventListener('click', () => { speaker.cancel(); void run(() => se
 el.lookBtn.addEventListener('click', () => { speaker.cancel(); void run(() => session!.takeLook()); });
 el.offerTake.addEventListener('click', () => { speaker.cancel(); void run(() => session!.takeLook()); });
 el.offerSkip.addEventListener('click', () => { session?.skipLook(); });
+// Click the last photo to show it full width (and again to put it back beside the camera).
+el.shot.addEventListener('click', () => el.camrow.classList.toggle('stack'));
 
 // ---------- push to talk (mic button or held space bar) ----------
 let heard: string[] = [];

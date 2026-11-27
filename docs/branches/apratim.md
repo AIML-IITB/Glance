@@ -41,6 +41,27 @@ What this branch adds on top of `main` (commit 5819be6, the first scaffold). Rea
 - **Dev builds only:** `glance.meter` is available in the console for inspection.
 - **Tests:** `tests/meter.test.ts` (8).
 
+### Boxes on the last photo ("point at it")
+- **What it does:** the latest photo sent to the cloud is shown beside the live camera, with a box around each part and fastener the cloud found in it.
+  - **Highlighted part:** the one being discussed is highlighted and labelled. Right after a look, that is the cloud's `focus`. After a Nano reply, it is the part or fastener from Nano's top matching notes, so pointing works on the device too.
+  - **Enlarge:** click the photo to show it full width.
+  - **Memory only:** only the latest frame is kept, in memory. It is replaced by the next photo and never saved.
+- **CONTRACT CHANGE in `src/types.ts`:** optional and backwards compatible, approved in the 27 Nov session.
+  - `Part.box?` and `Fastener.box?`: `Box = [ymin, xmin, ymax, xmax]` in 0..1000 (Gemini's convention), relative to the photo the item was seen in.
+  - `SceneUpdate.focus?: string[]`: ids the answer is about.
+  - The header comment now says looks are user-confirmed.
+- **Schema and prompts:**
+  - `BOX` was added to `PART` and `FASTENER`, and `focus` to `SCENE_UPDATE_SCHEMA` (`src/scene/schema.ts`).
+  - The first-look prompt asks for a box on every part and fastener. The look-again prompt asks for `focus`, plus a box on each returned item (`src/scene/prompt.ts`).
+- **Parsing:**
+  - `parseBox` in `src/scene/look.ts` clamps to 0..1000, orders the corners, and drops malformed or zero-size boxes.
+  - `focus` follows renamed ids.
+  - `mergeUpdate` keeps the newest box on `updateParts`.
+- **Session:** new `session.lastPhoto` holds `{ frame, at, reason, marks, focus }`. Marks are built from the first scene, or from the update itself, before merge can rename ids, because the boxes belong to that photo.
+- **UI:** `renderPhoto` and `focusIds` in `src/ui/render.ts`. In dev builds, `glance.previewPhoto(photo, focus)` draws a photo without a camera or a cloud call.
+- **Tests:** `tests/photo.test.ts` (11).
+- **Not yet checked with real photos:** whether the model returns good boxes for phone or laptop parts. Check this in the next live test.
+
 ## Session API changes (`src/guide/session.ts`, not the frozen contracts)
 - New: `pendingLook: PendingLook | null`, `takeLook()`, `skipLook()`.
 - New exports: `POSITION_TIP` and `GO_AHEAD`, the generic "how to hold it" lines.

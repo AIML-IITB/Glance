@@ -1,6 +1,7 @@
 // Pure DOM rendering for Glance. Everything is built with textContent (model output is never parsed as HTML).
 import type { SceneMap, Session, Turn } from '../types';
 import { PRICE_SOURCE, type Summary } from './meter';
+import type { LastPhoto } from '../guide/session';
 
 type Attrs = Record<string, string | boolean | undefined>;
 
@@ -145,5 +146,55 @@ export function renderSavings(root: HTMLElement, s: Summary) {
       `Cloud-only means every reply sends a photo and the question to ${s.price.label}, ${per}. ` +
       `Prices: $${s.price.input.toFixed(2)} input and $${s.price.output.toFixed(2)} output per 1M tokens (${PRICE_SOURCE}). ` +
       'Cloud tokens are counted by the API; on-device tokens are estimated at 4 characters per token.'),
+  );
+}
+
+// ---------- last photo with boxes ----------
+const REASON_SHORT: Record<string, string> = {
+  start: 'first look', model_asked: 'Glance asked', user_asked: 'you asked', step_done: 'step check', low_score: 'not in my notes', manual: 'you took it',
+};
+
+/** Which marks to highlight: the cloud's focus right after a look, otherwise the part/fastener Nano's top notes were about. */
+export function focusIds(photo: LastPhoto | null, turns: Turn[]): string[] {
+  if (!photo) return [];
+  const last = turns.at(-1);
+  if (!last || (last.look && last.look.ok)) return photo.focus;
+  const ids = new Set(photo.marks.map((m) => m.id));
+  for (const c of last.chunkIds) {
+    const m = c.match(/^(?:part|fastener):(.+)$/);
+    if (m && ids.has(m[1])) return [m[1]];
+  }
+  return [];
+}
+
+let shownAt = 0;
+export function renderPhoto(
+  els: { row: HTMLElement; fig: HTMLElement; img: HTMLImageElement; marks: HTMLElement; cap: HTMLElement },
+  photo: LastPhoto | null,
+  focus: string[],
+) {
+  els.fig.hidden = !photo;
+  els.row.classList.toggle('two', !!photo);
+  if (!photo) { shownAt = 0; return; }
+  if (photo.at !== shownAt) {
+    els.img.src = `data:${photo.frame.mimeType};base64,${photo.frame.base64}`;
+    shownAt = photo.at;
+  }
+  const on = new Set(focus);
+  els.marks.replaceChildren(...photo.marks.map((m) => {
+    const [y0, x0, y1, x1] = m.box;
+    const d = h('div', {
+      class: `mark ${m.kind}${on.has(m.id) ? ' focus' : ''}${y0 < 60 ? ' low' : ''}`,
+      title: m.label,
+    }, on.has(m.id) || !on.size ? h('span', {}, m.label) : null);
+    d.style.cssText = `top:${y0 / 10}%;left:${x0 / 10}%;height:${(y1 - y0) / 10}%;width:${(x1 - x0) / 10}%`;
+    return d;
+  }));
+  const named = photo.marks.filter((m) => on.has(m.id)).map((m) => m.label);
+  const time = new Date(photo.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  els.cap.replaceChildren(
+    `Last photo sent to the cloud · ${REASON_SHORT[photo.reason] ?? 'photo'} · ${time}`,
+    named.length ? ' · showing ' : photo.marks.length ? '' : ' · no boxes returned',
+    named.length ? h('b', {}, named.join(', ')) : '',
   );
 }

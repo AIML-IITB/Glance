@@ -1,6 +1,7 @@
 // Shared contracts for Glance. Every module builds against these types.
 // The cloud model LOOKS (a camera frame -> Scene Map / Scene Update). The on-device model TALKS (every turn).
-// Frames are sent only when the user starts or code decides to look again; they are never stored.
+// Frames are sent only when the user starts or presses Take photo / says "ready"; Glance never saves them.
+// Only the latest frame is kept in memory, to show it with boxes beside the live camera.
 
 // ---------- Scene Map (made in the cloud from one frame + the user's goal) ----------
 
@@ -13,7 +14,12 @@ export interface Part {
   where: string;
   /** What it does, one line. */
   purpose: string;
+  /** Where it is in the photo it was seen in: [ymin, xmin, ymax, xmax], each 0..1000. */
+  box?: Box;
 }
+
+/** Bounding box in Gemini's convention: [ymin, xmin, ymax, xmax], normalised to 0..1000. */
+export type Box = [number, number, number, number];
 
 export interface Fastener {
   /** "f1", "f2", … */
@@ -26,6 +32,8 @@ export interface Fastener {
   count: number;
   /** Part it holds, if any. */
   partId?: string;
+  /** Where it is in the photo it was seen in: [ymin, xmin, ymax, xmax], each 0..1000. */
+  box?: Box;
 }
 
 export interface Step {
@@ -73,6 +81,8 @@ export interface SceneUpdate {
   currentStep?: number;
   /** Things still unclear after this look. */
   unsure: string[];
+  /** Ids of the parts/fasteners the answer is about; each is in addParts/updateParts/addFasteners with a box for this photo. */
+  focus?: string[];
 }
 
 // ---------- Retrieval (device) ----------

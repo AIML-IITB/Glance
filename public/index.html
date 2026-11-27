@@ -21,6 +21,7 @@
 
   <main class="layout">
     <section class="left">
+      <div class="camrow" id="camrow">
       <div class="cam" id="cam">
         <video id="video" autoplay muted playsinline></video>
         <div class="cam-empty" id="camEmpty">
@@ -37,6 +38,14 @@
             <button id="offerSkip" class="btn small" type="button">Skip</button>
           </div>
         </div>
+      </div>
+      <figure class="shot" id="shot" title="Click to enlarge" hidden>
+        <div class="shot-img">
+          <img id="shotImg" alt="The last photo sent to the cloud">
+          <div class="marks" id="shotMarks"></div>
+        </div>
+        <figcaption id="shotCap"></figcaption>
+      </figure>
       </div>
 
       <form class="goal" id="goalForm">

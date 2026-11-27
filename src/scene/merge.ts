@@ -24,7 +24,10 @@ export const mergeUpdate: MergeUpdateFn = (scene, update) => {
 
   for (const u of update.updateParts ?? []) {
     const i = parts.findIndex((p) => p.id === u.id);
-    if (i >= 0) parts[i] = { ...parts[i], name: u.name || parts[i].name, where: u.where || parts[i].where, purpose: u.purpose || parts[i].purpose };
+    if (i >= 0) {
+      parts[i] = { ...parts[i], name: u.name || parts[i].name, where: u.where || parts[i].where, purpose: u.purpose || parts[i].purpose };
+      if (u.box) parts[i].box = [...u.box]; // the newest photo's box
+    }
   }
   for (const p of update.addParts ?? []) {
     const id = uniqueId('p', p.id, partIds);

@@ -2,7 +2,7 @@
 import type {
   Camera, ChunkSceneFn, FirstLookFn, GuideFn, LookAgainFn, MergeUpdateFn, ModelLike, Retriever, ShouldLookFn, Speaker,
 } from '../contracts';
-import type { Hit, LookReason, SceneMap, Session, Step, Turn } from '../types';
+import type { Box, Frame, Hit, LookReason, SceneMap, Session, Step, Turn } from '../types';
 import { HELP_TEXT, parseCommand, type Command } from './commands';
 
 export interface SessionDeps {
@@ -32,10 +32,30 @@ export interface PendingLook {
   prompt: string;
 }
 
+/** Something to draw on the latest photo. */
+export interface PhotoMark {
+  id: string;
+  label: string;
+  kind: 'part' | 'fastener';
+  box: Box;
+}
+
+/** The latest photo sent to the cloud (memory only, replaced by the next one), with the boxes found in it. */
+export interface LastPhoto {
+  frame: Frame;
+  at: number;
+  reason: LookReason;
+  marks: PhotoMark[];
+  /** Ids the cloud's answer was about (highlighted). */
+  focus: string[];
+}
+
 export interface GlanceSession {
   readonly state: Session;
   /** The look waiting for the user's go-ahead, if any. */
   readonly pendingLook: PendingLook | null;
+  /** The latest photo and its boxes, or null before the first look. */
+  readonly lastPhoto: LastPhoto | null;
   start(goal: string): Promise<void>;
   ask(text: string): Promise<Turn | null>;
   /** Takes the pending look, or a general look if none is pending. Always user-initiated. */
@@ -64,6 +84,11 @@ export function createSession(deps: SessionDeps): GlanceSession {
   const state: Session = { id: `s${Date.now().toString(36)}`, scene: null, currentStep: 1, turns: [], looks: 0, startedAt: Date.now() };
   let goal = '';
   let pending: PendingLook | null = null;
+  let lastPhoto: LastPhoto | null = null;
+  const marksOf = (parts: { id: string; name: string; box?: Box }[], fasteners: { id: string; type: string; box?: Box }[]): PhotoMark[] => [
+    ...parts.filter((p) => p.box).map((p) => ({ id: p.id, label: p.name, kind: 'part' as const, box: p.box! })),
+    ...fasteners.filter((f) => f.box).map((f) => ({ id: f.id, label: f.type, kind: 'fastener' as const, box: f.box! })),
+  ];
   let queue: Promise<unknown> = Promise.resolve();
 
   const notify = () => {
@@ -110,6 +135,12 @@ export function createSession(deps: SessionDeps): GlanceSession {
       const frame = await deps.camera.capture();
       state.looks++;
       const update = await deps.lookAgain(deps.sceneModel, frame, { scene: state.scene, currentStep: state.currentStep, lookFor, question });
+      // Boxes refer to THIS photo, so marks come from the update itself (before merge can rename ids).
+      lastPhoto = {
+        frame, at: Date.now(), reason,
+        marks: marksOf([...update.addParts, ...update.updateParts], update.addFasteners),
+        focus: update.focus ?? [],
+      };
       state.scene = deps.mergeUpdate(state.scene, update);
       if (update.currentStep) state.currentStep = clampStep(update.currentStep);
       await reindex();
@@ -140,6 +171,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
       const frame = await deps.camera.capture();
       state.looks++;
       state.scene = await deps.firstLook(deps.sceneModel, frame, g);
+      lastPhoto = { frame, at: Date.now(), reason: 'start', marks: marksOf(state.scene.parts, state.scene.fasteners), focus: [] };
       state.currentStep = 1;
       await reindex();
     } catch (e) {
@@ -289,6 +321,9 @@ export function createSession(deps: SessionDeps): GlanceSession {
     ask: (t) => serial(() => runAsk(t)),
     get pendingLook() {
       return pending;
+    },
+    get lastPhoto() {
+      return lastPhoto;
     },
     takeLook: () => serial(runTakeLook),
     skipLook: () => {

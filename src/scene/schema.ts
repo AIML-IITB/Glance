@@ -1,6 +1,12 @@
 // Flat JSON schemas for Gemini `responseJsonSchema`. No $ref, no oneOf/anyOf, no additionalProperties.
 const str = (description: string) => ({ type: 'string', description });
 
+const BOX = {
+  type: 'array',
+  items: { type: 'integer' },
+  description: 'Bounding box of the item in THIS picture: [ymin, xmin, ymax, xmax], each 0 to 1000. Empty array if not visible.',
+};
+
 const PART = {
   type: 'object',
   properties: {
@@ -8,6 +14,7 @@ const PART = {
     name: str('Plain name, e.g. "M.2 SSD".'),
     where: str('Where it is in the picture, in plain words (no numbers or coordinates).'),
     purpose: str('What it does, one short line.'),
+    box: BOX,
   },
   required: ['id', 'name', 'where', 'purpose'],
 };
@@ -21,6 +28,7 @@ const FASTENER = {
     where: str('Where, in plain words.'),
     count: { type: 'integer', description: 'How many of this kind are visible.' },
     partId: str('Id of the part it holds, or empty string.'),
+    box: BOX,
   },
   required: ['id', 'type', 'where', 'count'],
 };
@@ -66,6 +74,7 @@ export const SCENE_UPDATE_SCHEMA: Record<string, unknown> = {
     steps: { type: 'array', items: STEP },
     currentStep: { type: 'integer', description: 'Step the user appears to be on, or 0 if unclear.' },
     unsure: strArray,
+    focus: { ...strArray, description: 'Ids of the parts or fasteners the answer is about. Each must also be in addParts, updateParts or addFasteners with a box for this picture.' },
   },
   required: ['answer', 'addParts', 'updateParts', 'addFasteners', 'steps', 'unsure'],
 };

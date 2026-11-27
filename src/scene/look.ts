@@ -1,6 +1,6 @@
 // Cloud looks: image first, then text; defensive parsing; retry on 429 / network errors.
 import type { FirstLookFn, LookAgainFn, ModelLike, ModelPart } from '../contracts';
-import type { Fastener, Frame, Part, SceneMap, SceneUpdate, Step } from '../types';
+import type { Box, Fastener, Frame, Part, SceneMap, SceneUpdate, Step } from '../types';
 import { firstLookPrompt, lookAgainPrompt } from './prompt';
 
 export interface LookOptions {
@@ -90,13 +90,27 @@ function uniquify<T extends { id: string }>(items: T[], prefix: string, remap?: 
   });
 }
 
+/** [ymin, xmin, ymax, xmax] in 0..1000, clamped and ordered; anything else (or a zero-size box) is dropped. */
+export function parseBox(v: unknown): Box | undefined {
+  const a = asArr(v).map((x) => (typeof x === 'number' ? x : typeof x === 'string' ? Number(x) : NaN));
+  if (a.length !== 4 || a.some((x) => !Number.isFinite(x))) return undefined;
+  const c = a.map((x) => Math.max(0, Math.min(1000, Math.round(x))));
+  const [y0, y1] = c[0] <= c[2] ? [c[0], c[2]] : [c[2], c[0]];
+  const [x0, x1] = c[1] <= c[3] ? [c[1], c[3]] : [c[3], c[1]];
+  if (y1 - y0 < 2 || x1 - x0 < 2) return undefined;
+  return [y0, x0, y1, x1];
+}
+
 function parseParts(raw: unknown, remap?: Map<string, string>): Part[] {
   const out: Part[] = [];
   for (const r of asArr(raw)) {
     if (!isRec(r)) continue;
     const name = asStr(r.name);
     if (!name) continue;
-    out.push({ id: asStr(r.id), name, where: asStr(r.where), purpose: asStr(r.purpose) });
+    const p: Part = { id: asStr(r.id), name, where: asStr(r.where), purpose: asStr(r.purpose) };
+    const box = parseBox(r.box);
+    if (box) p.box = box;
+    out.push(p);
   }
   return uniquify(out, 'p', remap);
 }
@@ -112,6 +126,8 @@ function parseFasteners(raw: unknown, remap?: Map<string, string>): Fastener[] {
     if (size) f.size = size;
     const partId = asStr(r.partId);
     if (partId) f.partId = partId;
+    const box = parseBox(r.box);
+    if (box) f.box = box;
     out.push(f);
   }
   return uniquify(out, 'f', remap);
@@ -195,7 +211,12 @@ export function parseSceneUpdate(text: string): SceneUpdate {
     answer: asStr(o.answer) || NO_ANSWER,
     addParts,
     updateParts: asArr(o.updateParts).filter(isRec)
-      .map((r) => ({ id: asStr(r.id), name: asStr(r.name), where: asStr(r.where), purpose: asStr(r.purpose) }))
+      .map((r) => {
+        const p: Part = { id: asStr(r.id), name: asStr(r.name), where: asStr(r.where), purpose: asStr(r.purpose) };
+        const box = parseBox(r.box);
+        if (box) p.box = box;
+        return p;
+      })
       .filter((p) => p.id),
     addFasteners,
     steps,
@@ -206,6 +227,8 @@ export function parseSceneUpdate(text: string): SceneUpdate {
   if (from !== undefined && from >= 1 && update.steps.length) update.replaceStepsFrom = from;
   const cur = asInt(o.currentStep);
   if (cur !== undefined && cur >= 1) update.currentStep = cur;
+  const focus = [...new Set(asStrArr(o.focus).map((id) => partRemap.get(id) ?? fastRemap.get(id) ?? id))];
+  if (focus.length) update.focus = focus;
   return update;
 }
 
