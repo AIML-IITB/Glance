@@ -103,6 +103,17 @@ input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: -1p
 .counter span { font-size: 12px; color: var(--muted); }
 .counter.device b { color: var(--device); }
 .counter.cloud b { color: var(--cloud); }
+.savings { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.bigs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+@media (max-width: 1300px) { .bigs { grid-template-columns: repeat(2, 1fr); } }
+.big b { display: block; font-size: 22px; line-height: 1.1; color: var(--device); font-variant-numeric: tabular-nums; }
+.big span { font-size: 12px; color: var(--muted); }
+.cmp { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.cmp th, .cmp td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+.cmp th:first-child { text-align: left; font-weight: 500; color: var(--muted); }
+.cmp thead th { font-size: 12px; color: var(--muted); }
+.cmp td:nth-child(2) { color: var(--device); font-weight: 600; }
+.foot { font-size: 11px; color: var(--muted); }
 .nano { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
 .nano progress { width: 100%; }
 

@@ -15,7 +15,8 @@ import { createListener } from './voice/listener';
 import { createSpeaker } from './voice/speaker';
 import type { Camera, GuideFn, ModelLike, Retriever } from './contracts';
 import type { Session } from './types';
-import { renderChips, renderCounters, renderScene, renderSteps, renderTranscript, type Chip } from './ui/render';
+import { renderChips, renderCounters, renderSavings, renderScene, renderSteps, renderTranscript, type Chip } from './ui/render';
+import { Meter, metered } from './ui/meter';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const el = {
@@ -34,6 +35,7 @@ const el = {
   goal: $<HTMLInputElement>('goal'),
   startBtn: $<HTMLButtonElement>('startBtn'),
   counters: $('counters'),
+  savings: $('savings'),
   nanoBox: $('nanoBox'),
   nanoText: $('nanoText'),
   nanoBtn: $<HTMLButtonElement>('nanoBtn'),
@@ -69,6 +71,10 @@ const camera = createCamera();
 const speaker = createSpeaker();
 const listener = createListener();
 const embedder = createEmbedder();
+const meter = new Meter();
+meter.onChange(() => render());
+// Dev builds only (dropped from production): lets you inspect the meter from the console as `glance.meter`.
+if (__DEV__) (globalThis as unknown as { glance: unknown }).glance = { meter };
 
 // ---------- rendering ----------
 function chips(): Chip[] {
@@ -100,6 +106,7 @@ function render() {
   const s: Session | undefined = session?.state;
   const maxLooks = fb?.settings.maxLooks ?? 12;
   renderCounters(el.counters, s ?? { id: '', scene: null, currentStep: 1, turns: [], looks: 0, startedAt: 0 }, maxLooks);
+  renderSavings(el.savings, meter.summary(fb?.settings.sceneModel ?? 'gemini-3.5-flash-lite'));
   if (s) {
     renderTranscript(el.transcript, s.turns, ui.pending);
     renderSteps(el.steps, s.scene, s.currentStep);
@@ -168,9 +175,11 @@ const visibleCamera: Camera = {
 function buildSession(f: GlanceFirebase): GlanceSession {
   // Firebase's Part type wants a `type` field; the SDK adds it at runtime (assignPartType), so ModelLike is safe.
   const asModel = (m: unknown) => m as ModelLike;
-  const mapModel = asModel(f.sceneModel(SCENE_MAP_SCHEMA));
-  const updateModel = asModel(f.sceneModel(SCENE_UPDATE_SCHEMA));
-  const guideModel = asModel(getGuideModel(f));
+  // Every model call goes through the savings meter (real token counts for cloud calls).
+  meter.reset();
+  const mapModel = metered(asModel(f.sceneModel(SCENE_MAP_SCHEMA)), 'look', meter);
+  const updateModel = metered(asModel(f.sceneModel(SCENE_UPDATE_SCHEMA)), 'look', meter);
+  const guideModel = metered(asModel(getGuideModel(f)), 'guide', meter);
   retriever = createRetriever(embedder, { onProgress: (p) => { ui.embedProgress = p; render(); } });
 
   // The session passes one scene model; a first look and a look again need different JSON schemas.
@@ -241,7 +250,11 @@ async function ask(text: string) {
   // Show the question straight away, before the guide answers.
   el.transcript.append(Object.assign(document.createElement('div'), { className: 'msg user', textContent: q }));
   el.transcript.scrollTop = el.transcript.scrollHeight;
-  await run(() => session!.ask(q));
+  const t = await run(() => session!.ask(q));
+  // Voice commands are answered by plain code: count them as on-device replies too.
+  if (t && t.source === 'rules' && !t.look) {
+    meter.addLocal({ kind: 'rules', inTok: Math.ceil(q.length / 4), outTok: Math.ceil(t.said.length / 4), ms: t.ms });
+  }
 }
 
 el.askForm.addEventListener('submit', (e) => {
