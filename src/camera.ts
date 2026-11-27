@@ -80,3 +80,29 @@ export function createCamera(): Camera {
     },
   };
 }
+
+/**
+ * A photo the user picked instead of the live camera, scaled like a camera frame (longest side maxSide) and
+ * re-encoded as JPEG. Kept in memory only, like camera frames.
+ */
+export async function frameFromFile(file: Blob, maxSide = 1280): Promise<Frame> {
+  if (!file.type.startsWith('image/')) throw new Error('That file is not a photo. Pick a JPEG, PNG or WebP image.');
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    throw new Error('Could not open that photo. Try a JPEG or PNG.');
+  }
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not read the photo.');
+  ctx.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const url = canvas.toDataURL('image/jpeg', 0.85);
+  return { base64: url.slice(url.indexOf(',') + 1), mimeType: 'image/jpeg', width, height };
+}

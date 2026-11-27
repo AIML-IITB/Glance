@@ -24,9 +24,18 @@
       <div class="camrow" id="camrow">
       <div class="cam" id="cam">
         <video id="video" autoplay muted playsinline></video>
+        <img id="photoView" class="photo-view" alt="Your uploaded photo" hidden>
         <div class="cam-empty" id="camEmpty">
-          <p>Point a camera at the job.</p>
-          <button id="camBtn" class="btn primary">Start camera</button>
+          <p>Point a camera at the job, or use a photo you already took.</p>
+          <div class="row">
+            <button id="camBtn" class="btn primary">Start camera</button>
+            <button id="photoBtn" class="btn" type="button">Use a photo</button>
+          </div>
+        </div>
+        <input id="photoInput" type="file" accept="image/*" hidden>
+        <div class="cam-tools" id="camTools" hidden>
+          <button id="photoChangeBtn" class="btn small" type="button">Use a photo</button>
+          <button id="camOffBtn" class="btn small" type="button">Turn off camera</button>
         </div>
         <div class="flash" id="flash"></div>
         <div class="cam-state" id="camState" hidden></div>

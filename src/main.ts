@@ -1,6 +1,6 @@
 // Glance app wiring: Firebase + camera + scene looks (cloud) + retrieval, guide and voice (device).
 import { initFirebase, nanoStatus, type GlanceFirebase, type NanoStatus } from './firebase';
-import { createCamera } from './camera';
+import { createCamera, frameFromFile } from './camera';
 import { firstLook, locate, lookAgain } from './scene/look';
 import { mergeUpdate } from './scene/merge';
 import { LOCATE_SCHEMA, SCENE_MAP_SCHEMA, SCENE_UPDATE_SCHEMA } from './scene/schema';
@@ -14,7 +14,7 @@ import { createSession, type GlanceSession } from './guide/session';
 import { createListener } from './voice/listener';
 import { createSpeaker } from './voice/speaker';
 import type { Camera, GuideFn, ModelLike, Retriever } from './contracts';
-import type { Session } from './types';
+import type { Frame, Session } from './types';
 import { focusIds, renderChips, renderCounters, renderPhoto, renderSavings, renderScene, renderSteps, renderTranscript, type Chip } from './ui/render';
 import { Meter, metered } from './ui/meter';
 import { getAuth } from 'firebase/auth';
@@ -26,6 +26,12 @@ const el = {
   video: $<HTMLVideoElement>('video'),
   camEmpty: $('camEmpty'),
   camBtn: $<HTMLButtonElement>('camBtn'),
+  photoBtn: $<HTMLButtonElement>('photoBtn'),
+  photoInput: $<HTMLInputElement>('photoInput'),
+  photoView: $<HTMLImageElement>('photoView'),
+  camTools: $('camTools'),
+  photoChangeBtn: $<HTMLButtonElement>('photoChangeBtn'),
+  camOffBtn: $<HTMLButtonElement>('camOffBtn'),
   flash: $('flash'),
   camState: $('camState'),
   countdown: $('countdown'),
@@ -69,7 +75,8 @@ const ui = {
   firebaseError: '',
   nano: 'no-api' as NanoStatus,
   embedProgress: -1,
-  cameraOn: false,
+  /** Where photos come from: the live camera, a photo the user picked, or nothing yet. */
+  source: 'none' as 'none' | 'camera' | 'photo',
   busy: false,
   pending: null as string | null,
   listening: false,
@@ -143,17 +150,22 @@ function render() {
   const photo = session?.lastPhoto ?? null;
   renderPhoto({ row: el.camrow, fig: el.shot, img: el.shotImg, marks: el.shotMarks, cap: el.shotCap }, photo, focusIds(photo, s?.turns ?? []));
   const started = !!s?.scene;
-  el.startBtn.disabled = ui.busy || ui.firebase !== 'ready' || !ui.cameraOn;
+  el.startBtn.disabled = ui.busy || ui.firebase !== 'ready' || ui.source === 'none';
   el.startBtn.textContent = started ? 'Restart' : 'Start';
   el.micBtn.disabled = !started || !listener.supported;
   el.micBtn.classList.toggle('live', ui.listening);
   for (const b of [el.prevBtn, el.nextBtn, el.lookBtn]) b.disabled = !started || ui.busy;
-  el.camEmpty.hidden = ui.cameraOn;
+  el.camEmpty.hidden = ui.source !== 'none';
+  el.camTools.hidden = ui.source === 'none' || ui.busy;
+  el.photoView.hidden = ui.source !== 'photo';
+  el.photoChangeBtn.textContent = ui.source === 'photo' ? 'Change photo' : 'Use a photo';
+  el.camOffBtn.textContent = ui.source === 'photo' ? 'Remove photo' : 'Turn off camera';
   el.camState.hidden = !ui.pending?.startsWith('Looking');
   const offer = session?.pendingLook ?? null;
   el.offer.hidden = !offer || ui.busy;
   el.offerText.textContent = offer
-    ? offer.prompt || "That isn't in my notes. If it's about something you can show me, I can take a photo."
+    ? (offer.prompt || "That isn't in my notes. If it's about something you can show me, I can take a photo.") +
+      (ui.source === 'photo' ? ' You are using an uploaded photo: press Change photo first if you want to send a different one.' : '')
     : '';
   el.camState.textContent = ui.pending ?? '';
 
@@ -178,11 +190,20 @@ function render() {
 const setPending = (p: string | null) => { ui.pending = p; render(); };
 
 // ---------- camera ----------
+/** The photo the user picked (memory only, replaced by the next one, never saved). */
+let uploaded: { frame: Frame; url: string } | null = null;
+function dropUpload() {
+  if (uploaded) URL.revokeObjectURL(uploaded.url);
+  uploaded = null;
+  el.photoView.removeAttribute('src');
+}
+
 el.camBtn.addEventListener('click', async () => {
   el.camBtn.disabled = true;
   try {
     await camera.start(el.video);
-    ui.cameraOn = true;
+    dropUpload();
+    ui.source = 'camera';
   } catch (e) {
     el.camEmpty.querySelector('p')!.textContent = (e as Error).message;
   } finally {
@@ -191,12 +212,48 @@ el.camBtn.addEventListener('click', async () => {
   }
 });
 
+// Use a photo instead of the camera: turns the camera off; Take photo then sends this picture.
+const pickPhoto = () => { el.photoInput.value = ''; el.photoInput.click(); };
+el.photoBtn.addEventListener('click', pickPhoto);
+el.photoChangeBtn.addEventListener('click', pickPhoto);
+el.photoInput.addEventListener('change', async () => {
+  const file = el.photoInput.files?.[0];
+  if (!file) return;
+  try {
+    const frame = await frameFromFile(file);
+    camera.stop();
+    dropUpload();
+    uploaded = { frame, url: URL.createObjectURL(file) };
+    el.photoView.src = uploaded.url;
+    ui.source = 'photo';
+  } catch (e) {
+    el.camEmpty.querySelector('p')!.textContent = (e as Error).message;
+    if (ui.source !== 'none') setPending((e as Error).message);
+  }
+  render();
+});
+el.camOffBtn.addEventListener('click', () => {
+  camera.stop();
+  dropUpload();
+  ui.source = 'none';
+  el.camEmpty.querySelector('p')!.textContent = 'Camera is off. Start it again, or use a photo you already took.';
+  render();
+});
+
 /** Every frame capture flashes the view, so the user sees exactly when a frame leaves the device. */
 const visibleCamera: Camera = {
   start: (v) => camera.start(v),
   stop: () => camera.stop(),
-  get active() { return camera.active; },
+  get active() { return ui.source === 'photo' ? !!uploaded : camera.active; },
   async capture(maxSide) {
+    if (ui.source === 'photo') {
+      if (!uploaded) throw new Error('No photo picked.');
+      el.flash.classList.remove('on');
+      void el.flash.offsetWidth;
+      el.flash.classList.add('on');
+      return { ...uploaded.frame };
+    }
+    if (ui.source !== 'camera') throw new Error('The camera is off. Start it or use a photo.');
     // A short countdown so the user can get the item into position with both hands.
     el.countdown.hidden = false;
     for (const n of [3, 2, 1]) {
@@ -278,7 +335,7 @@ async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
 el.goalForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const goal = el.goal.value.trim() || el.goal.placeholder;
-  if (!fb || !ui.cameraOn) return;
+  if (!fb || ui.source === 'none') return;
   speaker.cancel();
   void embedder.init((p) => { ui.embedProgress = p; render(); }).catch(() => { ui.embedProgress = -1; render(); });
   session = buildSession(fb);

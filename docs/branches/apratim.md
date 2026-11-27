@@ -88,6 +88,18 @@ What this branch adds on top of `main` (commit 5819be6, the first scaffold). Rea
   - **Wall-plugged appliance:** unplug and let it cool.
   - **Nothing to plug in (watch, bag, bike):** never mention a charger; give a fitting check instead.
 
+### Camera off / use a photo you already took
+- **What it does:** **Use a photo** (next to Start camera, and on the camera view as **Change photo**) lets the user pick an image file instead of using the live camera. Picking one turns the camera off.
+  - **Turn off camera** stops the camera without picking a photo.
+  - **Remove photo** goes back to the start screen.
+- **What is sent:** in photo mode, Start and every **Take photo** or "ready" send the uploaded photo, with the flash but no countdown. The look-again offer reminds the user to press Change photo first if they want to send a different picture.
+- **Privacy:** the photo is resized like a camera frame (longest side 1280, JPEG at 0.85) and kept in memory only. It is replaced by the next photo and never saved, the same as camera frames.
+- **Code:**
+  - `frameFromFile` in `src/camera.ts`.
+  - The `ui.source` field (`'none' | 'camera' | 'photo'`) replaces `ui.cameraOn`, and `visibleCamera.capture` follows it (`src/main.ts`).
+  - Markup in `public/index.html` (`photoBtn`, `photoInput`, `photoView`, `camTools`) and styles in `public/app.css`.
+- **Checked in the browser:** with an injected test image, the photo shows, the buttons appear, Start becomes available, and Remove photo restores the start screen. No cloud call was made.
+
 ### Resume later (saved sessions)
 - **What it does:**
   - Progress is saved automatically, 1.5 s after each change: goal, scene notes, current step, the conversation text and the look count. **Photos are never saved.**
