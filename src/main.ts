@@ -17,6 +17,8 @@ import type { Camera, GuideFn, ModelLike, Retriever } from './contracts';
 import type { Session } from './types';
 import { focusIds, renderChips, renderCounters, renderPhoto, renderSavings, renderScene, renderSteps, renderTranscript, type Chip } from './ui/render';
 import { Meter, metered } from './ui/meter';
+import { getAuth } from 'firebase/auth';
+import { createCloudStore, createDeviceStore, latestEverywhere, removeEverywhere, saveEverywhere, type SavedSession, type SessionStore } from './store';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const el = {
@@ -35,6 +37,10 @@ const el = {
   goal: $<HTMLInputElement>('goal'),
   startBtn: $<HTMLButtonElement>('startBtn'),
   counters: $('counters'),
+  resume: $('resume'),
+  resumeText: $('resumeText'),
+  resumeBtn: $<HTMLButtonElement>('resumeBtn'),
+  resumeDrop: $<HTMLButtonElement>('resumeDrop'),
   camrow: $('camrow'),
   shot: $('shot'),
   shotImg: $<HTMLImageElement>('shotImg'),
@@ -67,6 +73,10 @@ const ui = {
   busy: false,
   pending: null as string | null,
   listening: false,
+  /** A saved session that can be resumed, offered until the user starts or resumes. */
+  resumable: null as SavedSession | null,
+  /** Result of the last save: where it landed. */
+  saved: null as { at: number; device: boolean; cloud: boolean | null } | null,
 };
 
 let fb: GlanceFirebase | null = null;
@@ -110,6 +120,11 @@ function chips(): Chip[] {
   if (!listener.supported) c.push({ label: 'No speech input: type instead', tone: 'bad' });
   else if (listener.onDevice) c.push({ label: 'Speech: on device', tone: 'ok' });
   else c.push({ label: 'Speech: Chrome cloud', tone: 'cloud', title: 'Chrome sends speech audio to Google for recognition on this setup' });
+  if (ui.saved) {
+    c.push(ui.saved.cloud ? { label: 'Progress saved (Firestore)', tone: 'ok', title: 'Text only: notes, step and conversation. Photos are never saved.' }
+      : ui.saved.device ? { label: 'Progress saved on this device', tone: 'ok', title: ui.saved.cloud === false ? 'Firestore save failed (check anonymous sign-in and the rules); kept in this browser' : 'Kept in this browser' }
+      : { label: 'Progress not saved', tone: 'bad' });
+  }
   c.push(navigator.onLine ? { label: 'Online' } : { label: 'Offline', tone: 'bad' });
   return c;
 }
@@ -142,6 +157,17 @@ function render() {
     : '';
   el.camState.textContent = ui.pending ?? '';
 
+  el.resume.hidden = !ui.resumable || !!s?.scene;
+  if (ui.resumable) {
+    const r = ui.resumable;
+    const ago = Math.round((Date.now() - r.updatedAt) / 60000);
+    const when = ago < 60 ? `${Math.max(1, ago)} min ago` : ago < 1440 ? `${Math.round(ago / 60)} h ago` : `${Math.round(ago / 1440)} days ago`;
+    el.resumeText.replaceChildren(
+      Object.assign(document.createElement('b'), { textContent: `Continue: ${r.goal}` }),
+      `Step ${r.currentStep} of ${r.scene.steps.length} · ${r.scene.device} · saved ${when}`,
+    );
+  }
+  el.resumeBtn.disabled = ui.busy || ui.firebase !== 'ready';
   const showNano = ui.nano === 'downloadable' || ui.nano === 'downloading';
   el.nanoBox.hidden = !showNano;
   el.nanoText.textContent = ui.nano === 'downloading'
@@ -220,7 +246,7 @@ function buildSession(f: GlanceFirebase): GlanceSession {
     guideModel,
     speaker,
     settings: { lowScoreThreshold: f.settings.lowScoreThreshold, maxLooks: f.settings.maxLooks },
-    onUpdate: () => render(),
+    onUpdate: () => { render(); scheduleSave(); },
     voice: { slower: () => { speaker.rate -= 0.15; }, faster: () => { speaker.rate += 0.15; } },
   });
 }
@@ -255,7 +281,53 @@ el.goalForm.addEventListener('submit', (e) => {
   void embedder.init((p) => { ui.embedProgress = p; render(); }).catch(() => { ui.embedProgress = -1; render(); });
   session = buildSession(fb);
   el.transcript.replaceChildren();
+  ui.resumable = null;
   void run(() => session!.start(goal));
+});
+
+// ---------- saved sessions (text only; photos are never saved) ----------
+const deviceStore = createDeviceStore();
+function stores(): SessionStore[] {
+  const uid = fb ? getAuth(fb.app).currentUser?.uid : undefined;
+  return fb && uid ? [deviceStore, createCloudStore(fb.db, uid)] : [deviceStore];
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const s = session?.state;
+    if (!session || !s?.scene) return;
+    const snap: SavedSession = {
+      v: 1, id: s.id, goal: session.goal || s.scene.goal, scene: s.scene, currentStep: s.currentStep,
+      turns: s.turns, looks: s.looks, startedAt: s.startedAt, updatedAt: Date.now(),
+    };
+    const r = await saveEverywhere(stores(), snap);
+    ui.saved = { at: snap.updatedAt, ...r };
+    render();
+  }, 1500);
+}
+
+async function findResumable() {
+  ui.resumable = await latestEverywhere(stores());
+  render();
+}
+
+el.resumeBtn.addEventListener('click', () => {
+  const saved = ui.resumable;
+  if (!saved || !fb) return;
+  speaker.cancel();
+  void embedder.init((p) => { ui.embedProgress = p; render(); }).catch(() => { ui.embedProgress = -1; render(); });
+  session = buildSession(fb);
+  el.transcript.replaceChildren();
+  ui.resumable = null;
+  void run(() => session!.restore(saved));
+});
+el.resumeDrop.addEventListener('click', async () => {
+  const saved = ui.resumable;
+  ui.resumable = null;
+  render();
+  if (saved) await removeEverywhere(stores(), saved.id);
 });
 
 async function ask(text: string) {
@@ -362,7 +434,9 @@ async function pollNano() {
   if (ui.nano !== 'available' && ui.nano !== 'no-api') setTimeout(pollNano, 5000);
 }
 void pollNano();
+// The device copy is offered at once; the Firestore copy is checked once Firebase (and sign-in) is ready.
+void findResumable();
 initFirebase()
-  .then((f) => { fb = f; ui.firebase = 'ready'; })
+  .then((f) => { fb = f; ui.firebase = 'ready'; void findResumable(); })
   .catch((e) => { ui.firebase = 'failed'; ui.firebaseError = (e as Error).message; console.error(e); })
   .finally(render);

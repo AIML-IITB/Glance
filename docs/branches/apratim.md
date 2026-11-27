@@ -62,8 +62,32 @@ What this branch adds on top of `main` (commit 5819be6, the first scaffold). Rea
 - **Tests:** `tests/photo.test.ts` (11).
 - **Not yet checked with real photos:** whether the model returns good boxes for phone or laptop parts. Check this in the next live test.
 
+### Resume later (saved sessions)
+- **What it does:**
+  - Progress is saved automatically, 1.5 s after each change: goal, scene notes, current step, the conversation text and the look count. **Photos are never saved.**
+  - On the next visit, a "Continue: <goal>, step 3 of 8, saved 2 h ago" card offers **Resume** or **Start fresh**.
+  - Resume takes no photo. It re-indexes the saved notes on the device and says "Welcome back. You're on step N of M".
+  - A chip shows where the save landed.
+- **Two stores (`src/store.ts`):**
+  - **This browser** (localStorage): instant, and works offline.
+  - **Firestore** at `users/{uid}/sessions/{id}`, under the anonymous user id.
+  - Saving to one never blocks the other. On load the newest copy wins, and sessions older than 7 days are not offered.
+  - Firestore calls time out after 6 s, because writes never resolve while offline.
+- **Session:**
+  - `session.restore(saved)` and `session.goal` are new.
+  - The restored session keeps its saved id, so later saves overwrite the same record.
+- **Rules:** new `firestore.rules` lets each anonymous user read and write only their own sessions. `firebase.json` now points at it.
+- **NOT DEPLOYED.** Before Firestore saving works:
+  1. Enable Anonymous sign-in: Authentication, then Sign-in method, then Anonymous.
+  2. Deploy the rules, but merge in anything Airlock needs first. The project is shared, and deploying replaces *all* Firestore rules.
+
+  Until then, saving falls back to this browser, and the chip says so.
+- **Privacy note:** saved conversation text in Firestore is visible to anyone with console access to the project, but photos never are.
+- **Tests:** `tests/store.test.ts` (9).
+- **Checked in the browser:** with a sample session, Resume showed steps 1 and 2 done and step 3 current, spoke the welcome line, and "next" went to step 4 and saved it.
+
 ## Session API changes (`src/guide/session.ts`, not the frozen contracts)
-- New: `pendingLook: PendingLook | null`, `takeLook()`, `skipLook()`.
+- New: `pendingLook: PendingLook | null`, `takeLook()`, `skipLook()`, `lastPhoto`, `goal`, `restore(saved)`.
 - New exports: `POSITION_TIP` and `GO_AHEAD`, the generic "how to hold it" lines.
 - `lookNow()` is kept as an alias of `takeLook()`.
 

@@ -56,7 +56,11 @@ export interface GlanceSession {
   readonly pendingLook: PendingLook | null;
   /** The latest photo and its boxes, or null before the first look. */
   readonly lastPhoto: LastPhoto | null;
+  /** The goal the session was started with. */
+  readonly goal: string;
   start(goal: string): Promise<void>;
+  /** Continues a saved session: no photo is taken; the saved notes are re-indexed on the device. */
+  restore(saved: { id: string; goal: string; scene: SceneMap; currentStep: number; turns: Turn[]; looks: number; startedAt: number }): Promise<void>;
   ask(text: string): Promise<Turn | null>;
   /** Takes the pending look, or a general look if none is pending. Always user-initiated. */
   takeLook(): Promise<Turn | null>;
@@ -190,6 +194,25 @@ export function createSession(deps: SessionDeps): GlanceSession {
     await say(said);
   }
 
+  async function restore(saved: Parameters<GlanceSession['restore']>[0]) {
+    goal = saved.goal;
+    state.id = saved.id;
+    state.scene = saved.scene;
+    state.turns = [...saved.turns];
+    state.looks = saved.looks;
+    state.startedAt = saved.startedAt;
+    state.currentStep = clampStep(saved.currentStep);
+    pending = null;
+    lastPhoto = null;
+    await reindex();
+    const total = saved.scene.steps.length;
+    const s = stepOf(saved.scene, state.currentStep);
+    const said = `Welcome back. You're on step ${state.currentStep} of ${total}. ${s?.instruction ?? ''}`.trim();
+    state.turns.push({ at: Date.now(), heard: '(resumed)', said, action: 'answer', source: 'rules', chunkIds: [], ms: 0 });
+    notify();
+    await say(said);
+  }
+
   async function runAsk(text: string): Promise<Turn | null> {
     const q = text.trim();
     if (!q || !state.scene) return null;
@@ -317,7 +340,11 @@ export function createSession(deps: SessionDeps): GlanceSession {
 
   return {
     state,
+    get goal() {
+      return goal;
+    },
     start: (g) => serial(() => start(g)),
+    restore: (saved) => serial(() => restore(saved)),
     ask: (t) => serial(() => runAsk(t)),
     get pendingLook() {
       return pending;
