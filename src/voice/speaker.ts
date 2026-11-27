@@ -4,6 +4,8 @@ import type { Speaker } from '../contracts';
 export interface EventSpeaker extends Speaker {
   /** Called with true when speech starts and false when it ends. Returns an unsubscribe function. */
   onSpeaking(cb: (speaking: boolean) => void): () => void;
+  /** Speech rate, 0.6 to 1.6 (1 = normal). Applies to the next utterance. */
+  rate: number;
 }
 
 export function pickEnglishVoice<T extends { lang: string; localService?: boolean }>(voices: T[]): T | null {
@@ -20,6 +22,7 @@ export function createSpeaker(): EventSpeaker {
   const synth: SpeechSynthesis | undefined = (globalThis as any).speechSynthesis;
   const listeners = new Set<(s: boolean) => void>();
   let speaking = false;
+  let rate = 1;
   const set = (s: boolean) => {
     if (speaking !== s) {
       speaking = s;
@@ -30,6 +33,12 @@ export function createSpeaker(): EventSpeaker {
   return {
     get speaking() {
       return speaking;
+    },
+    get rate() {
+      return rate;
+    },
+    set rate(r: number) {
+      rate = Math.max(0.6, Math.min(1.6, Math.round(r * 100) / 100));
     },
     onSpeaking(cb) {
       listeners.add(cb);
@@ -43,6 +52,7 @@ export function createSpeaker(): EventSpeaker {
       return new Promise<void>((resolve) => {
         const u = new Utt(text) as SpeechSynthesisUtterance;
         u.lang = 'en-US';
+        u.rate = rate;
         const v = pickEnglishVoice(synth.getVoices());
         if (v) u.voice = v;
         let done = false;

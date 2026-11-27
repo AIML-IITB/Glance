@@ -136,6 +136,7 @@ input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: -1p
 .badge.rules, .badge.time { background: var(--rules-bg); color: var(--rules); font-weight: 500; }
 .badge.fail { background: var(--warn-bg); color: var(--warn); }
 .msg.pending { color: var(--muted); font-style: italic; }
+.hint { font-size: 12px; color: var(--muted); margin: 0; }
 .interim { min-height: 20px; color: var(--muted); font-style: italic; font-size: 14px; }
 
 /* ---------- ask bar ---------- */

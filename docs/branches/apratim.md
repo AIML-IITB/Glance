@@ -14,6 +14,20 @@ What this branch adds on top of `main` (commit 5819be6, the first scaffold). Rea
 | **need_look wording** | `say` was always "Let me take a look." | `say` tells the user what to show and how to hold it. The parser fallback coaches the user too | `src/guide/prompt.ts`, `src/guide/guide.ts` |
 | **Low-score threshold** | 0.35 | 0.25, from `eval/rag-eval.test.ts` | `src/firebase.ts` |
 
+## Features added after the first commit
+
+### Voice commands (rules, no model)
+- **What it does:** short whole-sentence commands are handled by plain code before the guide is called. They are instant and work offline.
+  - **The commands:** "next", "back", "repeat", "where am I", "slower", "faster", "stop" and "help", with common variants.
+  - **Fillers ignored:** "okay", "hey Glance" and "please" don't stop a command from matching.
+  - **Questions still go to Nano:** "what's next after the fan?" or "repeat the battery warning" are not treated as commands.
+- **Code:**
+  - `src/guide/commands.ts`: `parseCommand`, `normalizeUtterance`, `HELP_TEXT`.
+  - `src/guide/session.ts`: `runCommand`. Commands are recorded as `source: 'rules'` turns, labelled "instant, no model" in the UI.
+  - A command drops a pending photo offer.
+- **New optional dependency:** `SessionDeps.voice` (`slower()` / `faster()`). `EventSpeaker.rate` runs from 0.6 to 1.6. The `Speaker` contract is unchanged.
+- **Tests:** `tests/commands.test.ts` (25).
+
 ## Session API changes (`src/guide/session.ts`, not the frozen contracts)
 - New: `pendingLook: PendingLook | null`, `takeLook()`, `skipLook()`.
 - New exports: `POSITION_TIP` and `GO_AHEAD`, the generic "how to hold it" lines.

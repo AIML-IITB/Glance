@@ -1,0 +1,115 @@
+import { describe, expect, it, vi } from 'vitest';
+import { normalizeUtterance, parseCommand } from '../src/guide/commands';
+import { createSession, type SessionDeps } from '../src/guide/session';
+import { shouldLook } from '../src/guide/shouldLook';
+import type { SceneMap } from '../src/types';
+import scene from './fixtures/scene.json';
+
+const S = scene as unknown as SceneMap;
+
+describe('parseCommand', () => {
+  const cases: [string, ReturnType<typeof parseCommand>][] = [
+    ['Next', 'next'], ['next step please', 'next'], ['Okay Glance, next.', 'next'], ['move on', 'next'],
+    ['go back', 'back'], ['Previous step.', 'back'],
+    ['repeat that', 'repeat'], ['Say that again?', 'repeat'], ['pardon', 'repeat'],
+    ['Where am I?', 'where'], ["what's the current step", 'where'], ['what step am I on', 'where'],
+    ['slow down', 'slower'], ['speak faster please', 'faster'],
+    ['stop', 'stop'], ['Be quiet!', 'stop'],
+    ['help', 'help'], ['what can I say', 'help'],
+  ];
+  it.each(cases)('%s -> %s', (text, cmd) => expect(parseCommand(text)).toBe(cmd));
+
+  it('leaves real questions to the guide', () => {
+    for (const q of [
+      "what's next after the fan", 'which screw do I remove next', 'can I go back to using the old SSD',
+      'repeat the warning about the battery', 'where is the SIM tray', 'stop the fan from spinning how',
+      'is this the right connector', '',
+    ]) expect(parseCommand(q)).toBeNull();
+  });
+
+  it('normalises fillers and punctuation', () => {
+    expect(normalizeUtterance('Hey Glance, NEXT step, please!')).toBe('next step');
+  });
+});
+
+function setup() {
+  const said: string[] = [];
+  const voice = { slower: vi.fn(), faster: vi.fn() };
+  const cancel = vi.fn();
+  const deps: SessionDeps = {
+    camera: { start: async () => {}, stop: () => {}, active: true, capture: vi.fn(async () => ({ base64: 'x', mimeType: 'image/jpeg' as const, width: 1, height: 1 })) },
+    firstLook: vi.fn(async () => structuredClone(S)),
+    lookAgain: vi.fn(),
+    mergeUpdate: vi.fn((s: SceneMap) => s),
+    chunkScene: vi.fn(() => []),
+    retriever: { mode: 'bm25', index: vi.fn(async () => {}), search: vi.fn(async () => []) },
+    guide: vi.fn(async () => ({ reply: { action: 'answer' as const, say: 'From Nano.' }, source: 'on_device' as const })),
+    shouldLook,
+    sceneModel: { generateContent: vi.fn() } as any,
+    guideModel: { generateContent: vi.fn() } as any,
+    speaker: { speaking: false, cancel, say: async (t: string) => { said.push(t); } },
+    settings: { lowScoreThreshold: 0.25, maxLooks: 12 },
+    voice,
+  };
+  return { deps, said, voice, cancel, session: createSession(deps) };
+}
+
+describe('session voice commands', () => {
+  it('next/back move the step without calling the guide', async () => {
+    const { deps, said, session } = setup();
+    await session.start(S.goal);
+    const t = await session.ask('next');
+    expect(session.state.currentStep).toBe(2);
+    expect(said.at(-1)).toMatch(/^Step 2\./);
+    expect(t).toMatchObject({ source: 'rules', heard: 'next' });
+    await session.ask('go back');
+    expect(session.state.currentStep).toBe(1);
+    await session.ask('back');
+    expect(said.at(-1)).toBe("You're on the first step.");
+    expect(deps.guide).not.toHaveBeenCalled();
+  });
+
+  it('next at the last step says so', async () => {
+    const { said, session } = setup();
+    await session.start(S.goal);
+    for (let i = 0; i < S.steps.length + 2; i++) await session.ask('next');
+    expect(session.state.currentStep).toBe(S.steps.length);
+    expect(said.at(-1)).toMatch(/last step/);
+  });
+
+  it('repeat says the last reply again, where am I gives the step', async () => {
+    const { said, session } = setup();
+    await session.start(S.goal);
+    await session.ask('which screwdriver do I need');
+    await session.ask('repeat that');
+    expect(said.at(-1)).toBe('From Nano.');
+    await session.ask('where am I');
+    expect(said.at(-1)).toMatch(new RegExp(`^You're on step 1 of ${S.steps.length}\.`));
+  });
+
+  it('slower/faster/stop/help', async () => {
+    const { said, voice, cancel, session } = setup();
+    await session.start(S.goal);
+    await session.ask('slow down');
+    expect(voice.slower).toHaveBeenCalledOnce();
+    await session.ask('faster');
+    expect(voice.faster).toHaveBeenCalledOnce();
+    const n = said.length;
+    await session.ask('stop');
+    expect(cancel).toHaveBeenCalled();
+    expect(said.length).toBe(n); // stop is silent
+    await session.ask('help');
+    expect(said.at(-1)).toMatch(/next, back, repeat/);
+  });
+
+  it('a command drops a pending photo offer', async () => {
+    const { deps, session } = setup();
+    (deps.guide as any).mockResolvedValueOnce({ reply: { action: 'need_look', say: 'Show me.' }, source: 'on_device' });
+    await session.start(S.goal);
+    await session.ask('is this right');
+    expect(session.pendingLook).not.toBeNull();
+    await session.ask('next');
+    expect(session.pendingLook).toBeNull();
+    expect(deps.lookAgain).not.toHaveBeenCalled();
+  });
+});

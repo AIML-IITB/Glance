@@ -197,6 +197,7 @@ function buildSession(f: GlanceFirebase): GlanceSession {
     speaker,
     settings: { lowScoreThreshold: f.settings.lowScoreThreshold, maxLooks: f.settings.maxLooks },
     onUpdate: () => render(),
+    voice: { slower: () => { speaker.rate -= 0.15; }, faster: () => { speaker.rate += 0.15; } },
   });
 }
 

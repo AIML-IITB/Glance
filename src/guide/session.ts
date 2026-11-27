@@ -3,6 +3,7 @@ import type {
   Camera, ChunkSceneFn, FirstLookFn, GuideFn, LookAgainFn, MergeUpdateFn, ModelLike, Retriever, ShouldLookFn, Speaker,
 } from '../contracts';
 import type { Hit, LookReason, SceneMap, Session, Step, Turn } from '../types';
+import { HELP_TEXT, parseCommand, type Command } from './commands';
 
 export interface SessionDeps {
   camera: Camera;
@@ -18,6 +19,8 @@ export interface SessionDeps {
   speaker: Speaker;
   settings: { lowScoreThreshold: number; maxLooks: number };
   onUpdate?: (session: Session) => void;
+  /** Optional speech-rate control for the "slower" / "faster" voice commands. */
+  voice?: { slower(): void; faster(): void };
 }
 
 /** A look Glance wants to take. It never captures on its own: the user presses Take photo or says "ready". */
@@ -75,7 +78,9 @@ export function createSession(deps: SessionDeps): GlanceSession {
     queue = run.catch(() => undefined);
     return run;
   };
+  let lastSaid = '';
   const say = async (t: string) => {
+    if (t.trim()) lastSaid = t;
     try {
       await deps.speaker.say(t);
     } catch {
@@ -166,8 +171,13 @@ export function createSession(deps: SessionDeps): GlanceSession {
         await say(turn.said);
         return turn;
       }
-      pending = null; // a new question replaces the old offer
     }
+    const cmd = parseCommand(q);
+    if (cmd) {
+      pending = null;
+      return runCommand(cmd, q);
+    }
+    pending = null; // a new question replaces any old offer
     const t0 = Date.now();
     let hits: Hit[] = [];
     try {
@@ -207,6 +217,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
         await say(tip);
       }
     }
+    if (turn.said) lastSaid = turn.said; // "repeat" says the whole reply, tip included
     turn.ms = Date.now() - t0;
     notify();
     return turn;
@@ -225,14 +236,51 @@ export function createSession(deps: SessionDeps): GlanceSession {
     return lookTurn(p.reason, p.lookFor, p.question);
   }
 
+  /** Moves the current step and returns what to say (empty if there is no scene). */
+  function stepText(delta: number): string {
+    if (!state.scene) return '';
+    const total = state.scene.steps.length;
+    const n = clampStep(state.currentStep + delta);
+    if (n === state.currentStep && delta > 0) return total ? `That was the last step, step ${total}.` : 'There are no steps yet.';
+    if (n === state.currentStep && delta < 0) return "You're on the first step.";
+    state.currentStep = n;
+    const s = stepOf(state.scene, n);
+    return s ? `Step ${n}. ${s.instruction}` : `Step ${n}.`;
+  }
+
   async function moveStep(delta: number) {
     if (!state.scene) return;
-    const n = clampStep(state.currentStep + delta);
-    if (n === state.currentStep) return;
-    state.currentStep = n;
+    const before = state.currentStep;
+    const text = stepText(delta);
     notify();
-    const s = stepOf(state.scene, n);
-    if (s) await say(`Step ${n}. ${s.instruction}`);
+    if (state.currentStep !== before) await say(text);
+  }
+
+  /** Voice commands: rules only, no model, no network. Recorded as 'rules' turns. */
+  async function runCommand(cmd: Command, heard: string): Promise<Turn> {
+    const t0 = Date.now();
+    let said = '';
+    let speak = true;
+    switch (cmd) {
+      case 'next': said = stepText(1); break;
+      case 'back': said = stepText(-1); break;
+      case 'repeat': said = lastSaid || 'I have not said anything yet.'; break;
+      case 'where': {
+        const total = state.scene?.steps.length ?? 0;
+        const s = stepOf(state.scene, state.currentStep);
+        said = total ? `You're on step ${state.currentStep} of ${total}. ${s?.instruction ?? ''}`.trim() : 'There are no steps yet.';
+        break;
+      }
+      case 'slower': deps.voice?.slower(); said = 'Okay, I will speak slower.'; break;
+      case 'faster': deps.voice?.faster(); said = 'Okay, I will speak faster.'; break;
+      case 'stop': deps.speaker.cancel(); said = 'Stopped.'; speak = false; break;
+      case 'help': said = HELP_TEXT; break;
+    }
+    const turn: Turn = { at: t0, heard, said, action: 'answer', source: 'rules', chunkIds: [], ms: Date.now() - t0 };
+    state.turns.push(turn);
+    notify();
+    if (speak) await say(said);
+    return turn;
   }
 
   return {

@@ -24,7 +24,7 @@ export function renderChips(root: HTMLElement, chips: Chip[]) {
   root.replaceChildren(...chips.map((c) => h('span', { class: `chip ${c.tone ?? ''}`, title: c.title }, c.label)));
 }
 
-const SOURCE_LABEL: Record<Turn['source'], string> = { on_device: 'on device', in_cloud: 'cloud', rules: 'rules' };
+const SOURCE_LABEL: Record<Turn['source'], string> = { on_device: 'on device', in_cloud: 'cloud', rules: 'instant, no model' };
 /** Why a photo was taken. Every photo after the first is taken only when the user says so. */
 const REASON_LABEL: Record<string, string> = {
   start: 'first look',
