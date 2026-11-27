@@ -27,7 +27,8 @@ export function priceFor(model: string): Price & { assumed: boolean } {
 /** Fallbacks before any cloud call has been measured: one 1280x720 photo (~1,548 tokens by the crop-unit rule) plus a prompt. */
 const FALLBACK_LOOK = { inTok: 2200, ms: 4000, bytesUp: 120_000 };
 
-export interface CloudCall { kind: 'look' | 'guide'; inTok: number; outTok: number; ms: number; bytesUp: number }
+/** 'locate' = the small boxes call on a photo already sent: counted in cost and calls, not as another photo. */
+export interface CloudCall { kind: 'look' | 'guide' | 'locate'; inTok: number; outTok: number; ms: number; bytesUp: number }
 export interface LocalTurn { kind: 'nano' | 'rules'; inTok: number; outTok: number; ms: number }
 
 export interface Totals { calls: number; inTok: number; outTok: number; usd: number; ms: number; bytesUp: number; photos: number }
@@ -140,7 +141,7 @@ function requestStats(req: string | ModelPart[]): { chars: number; bytesUp: numb
  * Wraps a model so every call is measured. Cloud calls use the real usageMetadata; on-device guide replies
  * (inferenceSource 'on_device') are counted as local turns with a character-based token estimate.
  */
-export function metered(model: ModelLike, kind: 'look' | 'guide', meter: Meter): ModelLike {
+export function metered(model: ModelLike, kind: CloudCall['kind'], meter: Meter): ModelLike {
   return {
     async generateContent(req) {
       const t0 = performance.now();

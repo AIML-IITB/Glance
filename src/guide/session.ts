@@ -21,6 +21,11 @@ export interface SessionDeps {
   onUpdate?: (session: Session) => void;
   /** Optional speech-rate control for the "slower" / "faster" voice commands. */
   voice?: { slower(): void; faster(): void };
+  /**
+   * Optional separate "find these named items" call for the boxes on the photo. Runs in the background after a look,
+   * so the spoken answer is not delayed. Without it (or if it fails) the boxes from the look itself are used.
+   */
+  locate?: (frame: Frame, items: { id: string; name: string; where?: string }[]) => Promise<Record<string, Box>>;
 }
 
 /** A look Glance wants to take. It never captures on its own: the user presses Take photo or says "ready". */
@@ -48,6 +53,8 @@ export interface LastPhoto {
   marks: PhotoMark[];
   /** Ids the cloud's answer was about (highlighted). */
   focus: string[];
+  /** True while the boxes are still being found. */
+  locating?: boolean;
 }
 
 export interface GlanceSession {
@@ -58,6 +65,8 @@ export interface GlanceSession {
   readonly lastPhoto: LastPhoto | null;
   /** The goal the session was started with. */
   readonly goal: string;
+  /** Resolves when the boxes for the latest photo are done (tests and the UI). */
+  whenBoxed(): Promise<void>;
   start(goal: string): Promise<void>;
   /** Continues a saved session: no photo is taken; the saved notes are re-indexed on the device. */
   restore(saved: { id: string; goal: string; scene: SceneMap; currentStep: number; turns: Turn[]; looks: number; startedAt: number }): Promise<void>;
@@ -94,6 +103,32 @@ export function createSession(deps: SessionDeps): GlanceSession {
     ...fasteners.filter((f) => f.box).map((f) => ({ id: f.id, label: f.type, kind: 'fastener' as const, box: f.box! })),
   ];
   let queue: Promise<unknown> = Promise.resolve();
+  let boxing: Promise<void> = Promise.resolve();
+
+  type Findable = { id: string; name: string; where?: string; kind: PhotoMark['kind'] };
+  const findables = (parts: { id: string; name: string; where?: string }[], fasteners: { id: string; type: string; where?: string }[]): Findable[] => [
+    ...parts.map((p) => ({ id: p.id, name: p.name, where: p.where, kind: 'part' as const })),
+    ...fasteners.map((f) => ({ id: f.id, name: f.type, where: f.where, kind: 'fastener' as const })),
+  ];
+  /** Sets the photo's boxes: from the locate call when there is one (in the background), else from the look itself. */
+  function boxPhoto(photo: LastPhoto, items: Findable[]) {
+    if (!deps.locate || !items.length) return;
+    const fallback = photo.marks;
+    const wanted = [...items.filter((i) => photo.focus.includes(i.id)), ...items.filter((i) => !photo.focus.includes(i.id))].slice(0, 20);
+    photo.marks = [];
+    photo.locating = true;
+    boxing = deps.locate(photo.frame, wanted.map(({ id, name, where }) => ({ id, name, where })))
+      .then((found) => {
+        photo.marks = wanted.filter((i) => found[i.id]).map((i) => ({ id: i.id, label: i.name, kind: i.kind, box: found[i.id] }));
+      })
+      .catch(() => {
+        photo.marks = fallback;
+      })
+      .finally(() => {
+        photo.locating = false;
+        if (lastPhoto === photo) notify();
+      });
+  }
 
   const notify = () => {
     try {
@@ -145,6 +180,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
         marks: marksOf([...update.addParts, ...update.updateParts], update.addFasteners),
         focus: update.focus ?? [],
       };
+      boxPhoto(lastPhoto, findables([...update.addParts, ...update.updateParts], update.addFasteners));
       state.scene = deps.mergeUpdate(state.scene, update);
       if (update.currentStep) state.currentStep = clampStep(update.currentStep);
       await reindex();
@@ -176,6 +212,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
       state.looks++;
       state.scene = await deps.firstLook(deps.sceneModel, frame, g);
       lastPhoto = { frame, at: Date.now(), reason: 'start', marks: marksOf(state.scene.parts, state.scene.fasteners), focus: [] };
+      boxPhoto(lastPhoto, findables(state.scene.parts, state.scene.fasteners));
       state.currentStep = 1;
       await reindex();
     } catch (e) {
@@ -348,6 +385,9 @@ export function createSession(deps: SessionDeps): GlanceSession {
     ask: (t) => serial(() => runAsk(t)),
     get pendingLook() {
       return pending;
+    },
+    whenBoxed() {
+      return boxing;
     },
     get lastPhoto() {
       return lastPhoto;

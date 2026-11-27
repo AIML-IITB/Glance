@@ -60,14 +60,33 @@ What this branch adds on top of `main` (commit 5819be6, the first scaffold). Rea
 - **Session:** new `session.lastPhoto` holds `{ frame, at, reason, marks, focus }`. Marks are built from the first scene, or from the update itself, before merge can rename ids, because the boxes belong to that photo.
 - **UI:** `renderPhoto` and `focusIds` in `src/ui/render.ts`. In dev builds, `glance.previewPhoto(photo, focus)` draws a photo without a camera or a cloud call.
 - **Tests:** `tests/photo.test.ts` (11).
-- **Box accuracy eval (`eval/box-eval.test.ts`, 28 Nov):**
+- **Box accuracy eval (`eval/box-eval.test.ts`, 27 Nov):**
   - **Data:** 7 photos (6 from Wikimedia Commons, see `eval/photos/SOURCES.md`, plus a zoomed-out webcam-style copy), with hand-marked true boxes. `eval/draw_boxes.py` draws the true box in green and the model's box in red.
   - **First look (gemini-3.5-flash-lite):** every box found had its centre on the right part. IoU (overlap with the true box, 1.0 = perfect) was 0.85 to 0.94 for SSD, RAM, SIM tray, soleplate and the ThinkPad adapter; 0.61 for a small screw; 0.50 to 0.55 for the USB-C port, whose box is too tall; and 0.80 for the small, far-away port. It missed the iron's rating label.
-  - **A dedicated "detect these items" call (box_2d format) was no better overall:** about 0.8 mean IoU, with a worse small screw (0.44). It is not used.
+  - **A dedicated "detect these items" call (box_2d format) was no better overall on these clear photos:** about 0.8 mean IoU, with a worse small screw (0.44). On a dim live photo it was much better; see the next item, where it is now used.
   - **gemini-3.8-flash** gave 500, 503 and 429 errors, so it was not compared.
-- **Fixed (28 Nov), two bugs that put the highlight in the wrong place:**
+- **Fixed (27 Nov), two bugs that put the highlight in the wrong place:**
   1. **Look again returned no box for a part Glance already knew** (the port test scored "not found"). The prompt said "do not repeat things already known", which conflicted with "return focus items with a box". The prompt now always returns focus items, including known ones in `updateParts` with the same id. Retested: the port box is back, with its centre on the port.
   2. **After a local Nano reply, the highlight went to the first part in Nano's notes** (for example "Phone body") instead of the part the question named. `focusIds` now picks the mark whose label shares the most words with the question ("where is the charging port?" picks "USB-C charging port"). Generic words like "screw" or "phone" need a second word to count. It falls back to Nano's top note only when that note is itself a part on the photo.
+- **Changed (27 Nov): boxes now come from their own "locate" call.**
+  - **Live report:** on a dim 720p webcam frame of a chronograph watch, the app first called the top-right push button "push button" (correct). After a look again it put the "crown" box on that same push button.
+  - **Cause:** the frame was cleaned of the UI overlay and run through the eval (photos `watch-dim.jpg` and a contrast-boosted `watch-bright.jpg`; the team member's own photo, not committed). The one big Scene Map call boxes the right objects but under the wrong names: it put "crown" on the top pusher and "upper pusher" on the crown, 0 of 4 correct. Given the names, the separate detect call got 4 of 4 centred on the right part. Brightening the frame made little difference.
+  - **Fix:**
+    - New `locate(model, frame, items)` in `src/scene/look.ts`, plus `locatePrompt` (`src/scene/prompt.ts`) and `LOCATE_SCHEMA` (`src/scene/schema.ts`). The call sends the photo and a numbered list of names; replies map back to ids by exact label, then by number.
+    - Duplicate names are sent with their "where" text.
+    - New optional `SessionDeps.locate`, wired in `src/main.ts`. After a first look (all parts and fasteners) or a look again (focus items first), the session runs it **in the background**: the spoken answer is not delayed.
+    - While it runs, the photo shows "marking parts…" and no boxes, so a wrong box never flashes up. If the call fails, the look's own boxes are used.
+    - New `session.whenBoxed()` and `LastPhoto.locating`.
+  - **Cost:** one extra small cloud call per photo (the same image plus a short list). The savings meter counts it as kind `locate`: in calls and price, but not as another photo, and not in the "cloud-only" baseline.
+  - **Real pipeline results** (variant `loc-lite`: first look, then locate on the app's own part names):
+    - Phone port: 0.55 → 0.81.
+    - Dim watch: crown and top pusher both right, where before both were wrong.
+    - Brightened watch: still wrong. That first look named the top pusher "crown" and listed no pusher, so locate found the wrong thing under that name. **Not solved:** if the first look misnames a small part, locate cannot fix it. A closer, better-lit photo is the user-side fix.
+  - **Tests:** `tests/locate.test.ts` (7).
+- **Changed (27 Nov): the safety step fits the item.** The live watch test was told to "unplug the charger" from a watch. Step 1 (`src/scene/prompt.ts`) and the guide's safety line (`src/guide/prompt.ts`) now depend on the item:
+  - **Powered device you open:** shut down, unplug, disconnect the battery. Unchanged and still mandatory.
+  - **Wall-plugged appliance:** unplug and let it cool.
+  - **Nothing to plug in (watch, bag, bike):** never mention a charger; give a fitting check instead.
 
 ### Resume later (saved sessions)
 - **What it does:**
@@ -94,7 +113,7 @@ What this branch adds on top of `main` (commit 5819be6, the first scaffold). Rea
 - **Checked in the browser:** with a sample session, Resume showed steps 1 and 2 done and step 3 current, spoke the welcome line, and "next" went to step 4 and saved it.
 
 ## Session API changes (`src/guide/session.ts`, not the frozen contracts)
-- New: `pendingLook: PendingLook | null`, `takeLook()`, `skipLook()`, `lastPhoto`, `goal`, `restore(saved)`.
+- New: `pendingLook: PendingLook | null`, `takeLook()`, `skipLook()`, `lastPhoto`, `goal`, `restore(saved)`, `whenBoxed()`; optional dep `locate`.
 - New exports: `POSITION_TIP` and `GO_AHEAD`, the generic "how to hold it" lines.
 - `lookNow()` is kept as an alias of `takeLook()`.
 

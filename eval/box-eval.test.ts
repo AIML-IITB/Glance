@@ -9,13 +9,14 @@
 //   detect-lite a dedicated "find these items" call in Gemini's box_2d + label format (gemini-3.5-flash-lite)
 //   detect-flash the same on gemini-3.8-flash
 //   app-flash   the app's first look on gemini-3.8-flash
+//   loc-lite    what the app does now: first look, then a separate locate call on its own part names (2 calls)
 import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 // @ts-expect-error plain JS helper
 import { loadCloudModel } from './cloud.mjs';
-import { firstLook, lookAgain, parseBox, parseJsonObject } from '../src/scene/look';
-import { SCENE_MAP_SCHEMA, SCENE_UPDATE_SCHEMA } from '../src/scene/schema';
+import { firstLook, locate, lookAgain, parseBox, parseJsonObject } from '../src/scene/look';
+import { LOCATE_SCHEMA, SCENE_MAP_SCHEMA, SCENE_UPDATE_SCHEMA } from '../src/scene/schema';
 
 type Box = [number, number, number, number];
 interface Target { name: string; match: RegExp; truth: Box[] }
@@ -45,6 +46,13 @@ export const PHOTOS: Photo[] = [
       { name: 'ExpressCard M.2 SSD adapter', match: /adapter|expresscard|ssd|m\.2|cage|bay/i, truth: [[265, 180, 858, 809]] },
       { name: 'screw holding the adapter', match: /screw/i, truth: [[733, 348, 771, 383]] },
     ] },
+  // Hard case from a live test: dim 720p webcam frame of a chronograph held in the hand (team member's own photo,
+  // not committed). The app once boxed the top pusher and called it the crown.
+  ...['watch-dim.jpg', 'watch-bright.jpg'].map((file) => ({ file, goal: 'set the time on this watch',
+    targets: [
+      { name: 'crown', match: /crown|winder/i, truth: [[417, 597, 478, 620]] as Box[] },
+      { name: 'top pusher button', match: /push|button/i, truth: [[255, 562, 296, 586]] as Box[] },
+    ] })),
 ];
 
 export function iou(a: Box, b: Box): number {
@@ -111,6 +119,7 @@ describe.skipIf(process.env.RUN_CLOUD !== '1')('box eval (real cloud)', () => {
       const cfg = (schema) => ({ temperature: 0.2, responseMimeType: 'application/json', responseJsonSchema: schema });
       const { model } = await loadCloudModel(modelName, cfg(kind === 'detect' ? DETECT_SCHEMA : SCENE_MAP_SCHEMA));
       const updateModel = kind === 'again' ? (await loadCloudModel(modelName, cfg(SCENE_UPDATE_SCHEMA))).model : null;
+      const locateModel = kind === 'loc' ? (await loadCloudModel(modelName, cfg(LOCATE_SCHEMA))).model : null;
       for (const p of photos) {
         const base64 = readFileSync(join(dir, p.file)).toString('base64');
         const t0 = Date.now();
@@ -126,6 +135,15 @@ describe.skipIf(process.env.RUN_CLOUD !== '1')('box eval (real cloud)', () => {
               const items = [...u.addParts, ...u.updateParts].map((x) => ({ id: x.id, label: x.name, box: x.box }))
                 .concat(u.addFasteners.map((x) => ({ id: x.id, label: x.type, box: x.box })));
               preds[t.name] = items.find((i) => i.box && (u.focus ?? []).includes(i.id)) ?? items.find((i) => i.box && t.match.test(i.label)) ?? null;
+            }
+          } else if (kind === 'loc') {
+            const frame = { base64, mimeType: 'image/jpeg', width: 0, height: 0 };
+            const scene = await firstLook(model, frame, p.goal, { backoffMs: [3000, 8000, 20000] });
+            const items = [...scene.parts.map((x) => ({ id: x.id, name: x.name, where: x.where })), ...scene.fasteners.map((x) => ({ id: x.id, name: x.type, where: x.where }))];
+            const found = await locate(locateModel, frame, items, { backoffMs: [3000, 8000, 20000] });
+            for (const t of p.targets) {
+              const it = items.find((i) => found[i.id] && t.match.test(i.name));
+              preds[t.name] = it ? { label: it.name, box: found[it.id] } : null;
             }
           } else if (kind === 'app') {
             const scene = await firstLook(model, { base64, mimeType: 'image/jpeg', width: 0, height: 0 }, p.goal, { backoffMs: [3000, 8000, 20000] });

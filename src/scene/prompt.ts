@@ -2,7 +2,7 @@
 import type { SceneMap } from '../types';
 
 const SAFETY = `Safety rules (always follow):
-- Step 1 must ALWAYS be a safety step that says all three: shut the device down, unplug the charger and any other power, and disconnect the battery before touching anything inside. Never skip or shorten it, even if the battery is not in the picture.
+- Step 1 must ALWAYS be a safety step that fits THIS item. If it is powered and the job goes inside it (laptop, phone, console): shut it down, unplug the charger and any other power, and disconnect the battery before touching anything inside; never skip or shorten that, even if the battery is not in the picture. If it plugs into the wall (iron, kettle, appliance): unplug it and let it cool. If it has no charger or cable (a watch, a bag, a bike), never tell the user to unplug one; give a short check that fits, for example work over a soft cloth so small parts do not roll away, or keep the watch out of water while the crown is pulled out.
 - Refuse to guide anything involving mains voltage, power supply internals, or swollen, punctured or damaged battery cells. Add that to "hazards" and tell the user to stop and ask a professional.
 - You explain; the user does the work. Never claim you can see something you cannot.
 - If you are not sure what something is, do not guess. Put it in "unsure".`;
@@ -71,4 +71,16 @@ Apart from the focus items, do not repeat things already known. Do not invent wh
 ${SAFETY}
 
 ${STYLE}`;
+}
+
+/**
+ * Boxes come from their own small call. In one big Scene Map call the model often boxes the right object but under
+ * the wrong name (a dim watch photo: "crown" boxed on the top pusher). Naming the items and asking only for boxes
+ * fixed that in eval/box-eval.test.ts (watch: 0/4 -> 4/4 centred on the right part).
+ */
+export function locatePrompt(names: string[]): string {
+  return `Detect these items in the image:
+${names.map((n, i) => `${i + 1}. "${n}"`).join('\n')}
+Return JSON {"items": [{"n": <its number above>, "label": <the item name as given>, "box_2d": [ymin, xmin, ymax, xmax]}]}, with box_2d normalised to 0-1000.
+Give one tight box per item, around the item itself only. Look closely: similar small parts (buttons, screws, ports) are easy to mix up, so check each one is the item named. If an item is not visible, leave it out.`;
 }

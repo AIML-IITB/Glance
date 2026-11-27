@@ -1,7 +1,7 @@
 // Cloud looks: image first, then text; defensive parsing; retry on 429 / network errors.
 import type { FirstLookFn, LookAgainFn, ModelLike, ModelPart } from '../contracts';
 import type { Box, Fastener, Frame, Part, SceneMap, SceneUpdate, Step } from '../types';
-import { firstLookPrompt, lookAgainPrompt } from './prompt';
+import { firstLookPrompt, lookAgainPrompt, locatePrompt } from './prompt';
 
 export interface LookOptions {
   /** Waits between retries in ms. Default 3s, 8s, 20s. */
@@ -247,6 +247,55 @@ export async function lookAgain(
 ): Promise<SceneUpdate> {
   const text = await generate(model, imageThenText(frame, lookAgainPrompt(ctx)), opts);
   return parseSceneUpdate(text);
+}
+
+/** Something to find in a photo. */
+export interface LocateItem {
+  id: string;
+  name: string;
+}
+
+/** Names sent to the locate call: duplicates get their "where" so the model can tell them apart. */
+export function locateNames(items: (LocateItem & { where?: string })[]): string[] {
+  const count = new Map<string, number>();
+  for (const i of items) count.set(i.name.toLowerCase(), (count.get(i.name.toLowerCase()) ?? 0) + 1);
+  return items.map((i) => ((count.get(i.name.toLowerCase()) ?? 0) > 1 && i.where ? `${i.name} (${i.where})` : i.name));
+}
+
+/** Maps the locate reply back to ids: by exact label first, then by the item's number. One box per id. */
+export function parseLocate(text: string, items: LocateItem[], names = items.map((i) => i.name)): Record<string, Box> {
+  const out: Record<string, Box> = {};
+  let rows: unknown[] = [];
+  try {
+    rows = asArr(parseJsonObject(text).items);
+  } catch {
+    return out;
+  }
+  const byName = new Map(names.map((n, i) => [n.trim().toLowerCase(), i]));
+  for (const r of rows) {
+    if (!isRec(r)) continue;
+    const box = parseBox(r.box_2d ?? r.box);
+    if (!box) continue;
+    const n = asInt(r.n);
+    const idx = byName.get(asStr(r.label).toLowerCase()) ?? (n && n >= 1 && n <= items.length ? n - 1 : undefined);
+    if (idx === undefined) continue;
+    const id = items[idx].id;
+    if (!out[id]) out[id] = box;
+  }
+  return out;
+}
+
+/** One small cloud call that boxes the named items in this photo. */
+export async function locate(
+  model: ModelLike,
+  frame: Frame,
+  items: (LocateItem & { where?: string })[],
+  opts: LookOptions = {},
+): Promise<Record<string, Box>> {
+  if (!items.length) return {};
+  const names = locateNames(items);
+  const text = await generate(model, imageThenText(frame, locatePrompt(names)), opts);
+  return parseLocate(text, items, names);
 }
 
 // Compile-time check that both still satisfy the contracts.

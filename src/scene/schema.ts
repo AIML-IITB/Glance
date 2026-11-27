@@ -78,3 +78,23 @@ export const SCENE_UPDATE_SCHEMA: Record<string, unknown> = {
   },
   required: ['answer', 'addParts', 'updateParts', 'addFasteners', 'steps', 'unsure'],
 };
+
+/** "Find these named items": one tight box per item, Gemini's native box_2d format. */
+export const LOCATE_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          n: { type: 'integer', description: 'The number of the item in the list you were given.' },
+          label: str('The item name exactly as given.'),
+          box_2d: { type: 'array', items: { type: 'integer' }, description: '[ymin, xmin, ymax, xmax] normalised to 0-1000.' },
+        },
+        required: ['n', 'label', 'box_2d'],
+      },
+    },
+  },
+  required: ['items'],
+};

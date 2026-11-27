@@ -212,7 +212,7 @@ export function renderPhoto(
   const time = new Date(photo.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   els.cap.replaceChildren(
     `Last photo sent to the cloud · ${REASON_SHORT[photo.reason] ?? 'photo'} · ${time}`,
-    named.length ? ' · showing ' : photo.marks.length ? '' : ' · no boxes returned',
+    photo.locating ? ' · marking parts…' : named.length ? ' · showing ' : photo.marks.length ? '' : ' · no boxes returned',
     named.length ? h('b', {}, named.join(', ')) : '',
   );
 }

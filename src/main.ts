@@ -1,9 +1,9 @@
 // Glance app wiring: Firebase + camera + scene looks (cloud) + retrieval, guide and voice (device).
 import { initFirebase, nanoStatus, type GlanceFirebase, type NanoStatus } from './firebase';
 import { createCamera } from './camera';
-import { firstLook, lookAgain } from './scene/look';
+import { firstLook, locate, lookAgain } from './scene/look';
 import { mergeUpdate } from './scene/merge';
-import { SCENE_MAP_SCHEMA, SCENE_UPDATE_SCHEMA } from './scene/schema';
+import { LOCATE_SCHEMA, SCENE_MAP_SCHEMA, SCENE_UPDATE_SCHEMA } from './scene/schema';
 import { chunkScene } from './rag/chunk';
 import { createEmbedder } from './rag/embedder';
 import { createRetriever } from './rag/retriever';
@@ -220,6 +220,7 @@ function buildSession(f: GlanceFirebase): GlanceSession {
   meter.reset();
   const mapModel = metered(asModel(f.sceneModel(SCENE_MAP_SCHEMA)), 'look', meter);
   const updateModel = metered(asModel(f.sceneModel(SCENE_UPDATE_SCHEMA)), 'look', meter);
+  const locateModel = metered(asModel(f.sceneModel(LOCATE_SCHEMA)), 'locate', meter);
   const guideModel = metered(asModel(getGuideModel(f)), 'guide', meter);
   retriever = createRetriever(embedder, { onProgress: (p) => { ui.embedProgress = p; render(); } });
 
@@ -248,6 +249,7 @@ function buildSession(f: GlanceFirebase): GlanceSession {
     settings: { lowScoreThreshold: f.settings.lowScoreThreshold, maxLooks: f.settings.maxLooks },
     onUpdate: () => { render(); scheduleSave(); },
     voice: { slower: () => { speaker.rate -= 0.15; }, faster: () => { speaker.rate += 0.15; } },
+    locate: (frame, items) => locate(locateModel, frame, items),
   });
 }
 
