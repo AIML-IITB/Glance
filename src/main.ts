@@ -148,7 +148,7 @@ function render() {
     renderScene(el.scene, s.scene);
   }
   const photo = session?.lastPhoto ?? null;
-  renderPhoto({ row: el.camrow, fig: el.shot, img: el.shotImg, marks: el.shotMarks, cap: el.shotCap }, photo, focusIds(photo, s?.turns ?? []));
+  renderPhoto({ row: el.camrow, fig: el.shot, img: el.shotImg, marks: el.shotMarks, cap: el.shotCap }, photo, focusIds(photo, s?.turns ?? [], s?.scene?.steps.find((x) => x.n === s.currentStep)));
   const started = !!s?.scene;
   el.startBtn.disabled = ui.busy || ui.firebase !== 'ready' || ui.source === 'none';
   el.startBtn.textContent = started ? 'Restart' : 'Start';

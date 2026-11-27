@@ -75,6 +75,8 @@ export interface GuideInput {
   goal: string;
   /** Last 2–3 exchanges, oldest first, for follow-ups like "and then?". */
   recent: { heard: string; said: string }[];
+  /** Optional: a compact sheet of the whole job (all steps, parts, hazards), so Nano is not limited to the top hits. */
+  sheet?: string;
 }
 
 /** Nano (or the labelled cloud fallback) -> GuideReply. Must stay well under Nano's ~9k-token limit. */

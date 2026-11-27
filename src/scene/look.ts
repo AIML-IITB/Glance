@@ -1,6 +1,6 @@
 // Cloud looks: image first, then text; defensive parsing; retry on 429 / network errors.
 import type { FirstLookFn, LookAgainFn, ModelLike, ModelPart } from '../contracts';
-import type { Box, Fastener, Frame, Part, SceneMap, SceneUpdate, Step } from '../types';
+import type { Box, Fastener, Frame, Note, Part, SceneMap, SceneUpdate, Step } from '../types';
 import { firstLookPrompt, lookAgainPrompt, locatePrompt } from './prompt';
 
 export interface LookOptions {
@@ -88,6 +88,23 @@ function uniquify<T extends { id: string }>(items: T[], prefix: string, remap?: 
     used.add(id);
     return { ...it, id };
   });
+}
+
+/** Likely questions with answers; junk and duplicates dropped, at most 25. */
+export function parseNotes(v: unknown): Note[] {
+  const seen = new Set<string>();
+  const out: Note[] = [];
+  for (const r of asArr(v)) {
+    if (!isRec(r)) continue;
+    const q = asStr(r.q);
+    const a = asStr(r.a);
+    const key = q.toLowerCase();
+    if (!q || !a || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ q, a });
+    if (out.length >= 25) break;
+  }
+  return out;
 }
 
 /** [ymin, xmin, ymax, xmax] in 0..1000, clamped and ordered; anything else (or a zero-size box) is dropped. */
@@ -186,6 +203,7 @@ export function parseSceneMap(text: string, goal: string): SceneMap {
     steps,
     hazards: asStrArr(o.hazards),
     unsure: asStrArr(o.unsure),
+    notes: parseNotes(o.notes),
     version: 1,
     createdAt: Date.now(),
   };
@@ -222,6 +240,8 @@ export function parseSceneUpdate(text: string): SceneUpdate {
     steps,
     unsure: asStrArr(o.unsure),
   };
+  const notes = parseNotes(o.notes);
+  if (notes.length) update.notes = notes;
   // replaceStepsFrom with no replacement steps would silently delete the rest of the plan: ignore it.
   const from = asInt(o.replaceStepsFrom);
   if (from !== undefined && from >= 1 && update.steps.length) update.replaceStepsFrom = from;

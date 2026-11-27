@@ -165,24 +165,37 @@ const VAGUE = new Set(['part', 'thing', 'one', 'piece', 'phone', 'laptop', 'devi
  *   lights up "USB-C charging port"). Generic words alone ("screw", "phone") need a second word to count.
  * - Otherwise: Nano's top note, but only if that top note is itself a part or fastener on this photo.
  */
-export function focusIds(photo: LastPhoto | null, turns: Turn[]): string[] {
+export function focusIds(photo: LastPhoto | null, turns: Turn[], step?: { partIds: string[]; fastenerIds: string[] } | null): string[] {
   if (!photo) return [];
   const last = turns.at(-1);
   if (!last || (last.look && last.look.ok)) return photo.focus;
-  const q = new Set(tokenize(last.heard));
-  let best: string | null = null;
-  let bestScore = 0;
-  let tie = false;
-  for (const m of photo.marks) {
-    const words = new Set(tokenize(m.label));
-    const shared = [...words].filter((w) => q.has(w));
-    const score = shared.filter((w) => !VAGUE.has(w)).length * 2 + shared.filter((w) => VAGUE.has(w)).length;
-    if (score > bestScore) { best = m.id; bestScore = score; tie = false; }
-    else if (score === bestScore && score > 0) tie = true;
-  }
-  if (best && bestScore >= 2 && !tie) return [best];
+  const named = (text: string): string[] => {
+    const q = new Set(tokenize(text));
+    let best: string | null = null;
+    let bestScore = 0;
+    let tie = false;
+    for (const m of photo.marks) {
+      const words = new Set(tokenize(m.label));
+      const shared = [...words].filter((w) => q.has(w));
+      const score = shared.filter((w) => !VAGUE.has(w)).length * 2 + shared.filter((w) => VAGUE.has(w)).length;
+      if (score > bestScore) { best = m.id; bestScore = score; tie = false; }
+      else if (score === bestScore && score > 0) tie = true;
+    }
+    return best && bestScore >= 2 && !tie ? [best] : [];
+  };
+  // 1. the part the user named
+  const asked = named(last.heard);
+  if (asked.length) return asked;
+  // 2. the part Glance just told them to touch ("pull the safety pin")
+  const told = named(last.said);
+  if (told.length) return told;
+  // 3. the parts of the step they are on
+  const onPhoto = new Set(photo.marks.map((m) => m.id));
+  const stepIds = step ? [...step.partIds, ...step.fastenerIds].filter((id) => onPhoto.has(id)) : [];
+  if (stepIds.length) return stepIds.slice(0, 3);
+  // 4. Nano's top note, if it is a part on this photo
   const top = last.chunkIds[0]?.match(/^(?:part|fastener):(.+)$/)?.[1];
-  return top && photo.marks.some((m) => m.id === top) ? [top] : [];
+  return top && onPhoto.has(top) ? [top] : [];
 }
 
 let shownAt = 0;

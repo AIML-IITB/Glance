@@ -61,6 +61,11 @@ export interface SceneMap {
   hazards: string[];
   /** Things the model could not identify with confidence; Glance asks for a closer look instead of guessing. */
   unsure: string[];
+  /**
+   * Optional: questions the user is likely to ask, answered ahead by the cloud from this photo ("what is the pin
+   * for?", "what if it does not spray?"). Chunked for the on-device guide, so more answers need no new look.
+   */
+  notes?: Note[];
   /** Incremented on every merged Scene Update. */
   version: number;
   createdAt: number;
@@ -83,11 +88,19 @@ export interface SceneUpdate {
   unsure: string[];
   /** Ids of the parts/fasteners the answer is about; each is in addParts/updateParts/addFasteners with a box for this photo. */
   focus?: string[];
+  /** Optional: more likely questions and answers learned from this photo. */
+  notes?: Note[];
 }
 
 // ---------- Retrieval (device) ----------
 
-export type ChunkKind = 'step' | 'part' | 'fastener' | 'hazard' | 'device';
+/** A likely question with a short spoken answer, written ahead by the cloud. */
+export interface Note {
+  q: string;
+  a: string;
+}
+
+export type ChunkKind = 'step' | 'part' | 'fastener' | 'hazard' | 'device' | 'note';
 
 export interface Chunk {
   /** Stable id, e.g. "step:3", "part:p2", "fastener:f1", "hazard:0", "device". */

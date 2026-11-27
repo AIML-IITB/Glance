@@ -88,6 +88,30 @@ What this branch adds on top of `main` (commit 5819be6, the first scaffold). Rea
   - **Wall-plugged appliance:** unplug and let it cool.
   - **Nothing to plug in (watch, bag, bike):** never mention a charger; give a fitting check instead.
 
+### Beyond repairs, more context for Nano, the highlight follows the instruction
+- **Live report (fire extinguisher):** Glance chose the right extinguisher but could not explain how to use it. It also never boxed the safety pin or lever it told the user to pull, and Nano "looked lost".
+- **Causes:**
+  1. **The cloud prompt was repair-only.** It said "repair guide" and gave laptop examples, and it never required the parts a step tells you to touch to be listed. So the pin had no box.
+  2. **The highlight after a local reply matched only the question's words.** It ignored what Glance had just said and the current step.
+  3. **Nano only saw the 4 best search hits plus the current step,** never the whole job.
+- **Changes:**
+  - **Cloud prompts (`src/scene/prompt.ts`)** cover repairing, using, setting up, cleaning and maintaining.
+    - When the photo shows several similar items, the first look names them and plans for the one that fits.
+    - Parts must include every control or label a step mentions (examples: an extinguisher's pin, lever, valve wheel, horn; an appliance's dial, door, filter). A step that names a part must list its id.
+    - In a look again, a part the answer tells you to touch must be in `focus`.
+    - The safety step 1 has a line for using safety equipment.
+  - **CONTRACT CHANGE (optional, backwards compatible):** `SceneMap.notes?` and `SceneUpdate.notes?` (`Note = { q, a }`, in `src/types.ts`) hold questions a beginner is likely to ask, answered ahead by the cloud.
+    - The first look writes 10 to 20 of them, each look again up to 8 more. They cover what each part is for, mistakes, what not to do, and label text.
+    - `ChunkKind` gains `'note'`, and they are chunked for search (`src/rag/chunk.ts`).
+    - `parseNotes` keeps at most 25 per reply. `mergeUpdate` replaces an older note that has the same question and keeps 40.
+  - **CONTRACT CHANGE (optional):** `GuideInput.sheet?` (`src/contracts.ts`). `buildSheet(scene)` in `src/guide/prompt.ts` writes the whole job, at most 3,600 characters (about 900 tokens of Nano's roughly 9k): every step, every part with where it is, hazards, what is still unsure, and the notes. Nano gets this sheet plus the 4 closest notes in full. It may answer from the sheet.
+  - **Highlight (`focusIds` in `src/ui/render.ts`),** in order:
+    1. the part the question names;
+    2. the part Glance's reply names ("pull the safety pin" highlights the pin);
+    3. the parts of the current step;
+    4. Nano's top note.
+- **Tests:** `tests/notes.test.ts` (10).
+
 ### Camera off / use a photo you already took
 - **What it does:** **Use a photo** (next to Start camera, and on the camera view as **Change photo**) lets the user pick an image file instead of using the live camera. Picking one turns the camera off.
   - **Turn off camera** stops the camera without picking a photo.

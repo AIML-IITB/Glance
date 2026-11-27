@@ -48,6 +48,16 @@ const STEP = {
 
 const strArray = { type: 'array', items: { type: 'string' } };
 
+const NOTES = {
+  type: 'array',
+  description: 'Questions the user is likely to ask about this job, each with a short spoken answer.',
+  items: {
+    type: 'object',
+    properties: { q: str('A likely question, in the user\'s words.'), a: str('Its answer: one or two short spoken sentences.') },
+    required: ['q', 'a'],
+  },
+};
+
 /** SceneMap without id, version, createdAt (the code adds those). */
 export const SCENE_MAP_SCHEMA: Record<string, unknown> = {
   type: 'object',
@@ -59,8 +69,9 @@ export const SCENE_MAP_SCHEMA: Record<string, unknown> = {
     steps: { type: 'array', items: STEP },
     hazards: strArray,
     unsure: strArray,
+    notes: NOTES,
   },
-  required: ['goal', 'device', 'parts', 'fasteners', 'steps', 'hazards', 'unsure'],
+  required: ['goal', 'device', 'parts', 'fasteners', 'steps', 'hazards', 'unsure', 'notes'],
 };
 
 export const SCENE_UPDATE_SCHEMA: Record<string, unknown> = {
@@ -74,6 +85,7 @@ export const SCENE_UPDATE_SCHEMA: Record<string, unknown> = {
     steps: { type: 'array', items: STEP },
     currentStep: { type: 'integer', description: 'Step the user appears to be on, or 0 if unclear.' },
     unsure: strArray,
+    notes: NOTES,
     focus: { ...strArray, description: 'Ids of the parts or fasteners the answer is about. Each must also be in addParts, updateParts or addFasteners with a box for this picture.' },
   },
   required: ['answer', 'addParts', 'updateParts', 'addFasteners', 'steps', 'unsure'],

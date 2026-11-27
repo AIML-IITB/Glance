@@ -4,6 +4,7 @@ import type {
 } from '../contracts';
 import type { Box, Frame, Hit, LookReason, SceneMap, Session, Step, Turn } from '../types';
 import { HELP_TEXT, parseCommand, type Command } from './commands';
+import { buildSheet } from './prompt';
 
 export interface SessionDeps {
   camera: Camera;
@@ -287,6 +288,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
       device: scene.device,
       goal: goal || scene.goal,
       recent,
+      sheet: buildSheet(scene),
     });
     const turn: Turn = { at: t0, heard: q, said: reply.say, action: reply.action, source, chunkIds: hits.map((h) => h.chunk.id), ms: 0 };
     state.turns.push(turn);
