@@ -90,6 +90,8 @@ export interface SceneUpdate {
   focus?: string[];
   /** Optional: more likely questions and answers learned from this photo. */
   notes?: Note[];
+  /** Optional: set only when a new photo shows the item is not what the first look thought. */
+  device?: string;
 }
 
 // ---------- Retrieval (device) ----------

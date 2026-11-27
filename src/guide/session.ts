@@ -93,6 +93,20 @@ const SKIP = /^\s*(no|nope|skip|cancel|never ?mind|not now|don'?t)\b/i;
 
 const errMsg = (e: unknown) => String((e as any)?.message ?? e);
 
+/** Ends a spoken fragment with exactly one full stop. */
+const sentenceEnd = (s: string) => s.trim().replace(/[\s.]+$/, '') + (/[!?]$/.test(s.trim()) ? '' : '.');
+/** "Two wall-mounted ..." reads as a new sentence mid-line; lower-case the first letter unless it is an acronym. */
+const midSentence = (s: string) =>
+  /^(A|An|The|Two|Three|One|Some|Several|Old|New|Small|Large|Red|Black|White|Silver|Grey|Gray|Wall|Front|Top)\b/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
+
+/** The first thing Glance says after the first look: what it sees, one safety line, then step one. */
+export function introLine(device: string, hazard: string | undefined, firstStep: string | undefined): string {
+  const parts = [`This looks like ${sentenceEnd(midSentence(device.trim()) || 'the item')}`];
+  if (hazard?.trim()) parts.push(`Safety first: ${sentenceEnd(midSentence(hazard.trim()))}`);
+  parts.push(firstStep?.trim() ? `Step one: ${sentenceEnd(firstStep)}` : 'Tell me what you would like to do first.');
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
 export function createSession(deps: SessionDeps): GlanceSession {
   const { settings } = deps;
   const state: Session = { id: `s${Date.now().toString(36)}`, scene: null, currentStep: 1, turns: [], looks: 0, startedAt: Date.now() };
@@ -181,7 +195,18 @@ export function createSession(deps: SessionDeps): GlanceSession {
         marks: marksOf([...update.addParts, ...update.updateParts], update.addFasteners),
         focus: update.focus ?? [],
       };
-      boxPhoto(lastPhoto, findables([...update.addParts, ...update.updateParts], update.addFasteners));
+      // Also box the parts of the step the user is on and the next one (the safety pin, even if the answer was about
+      // the valve wheel), by their known names.
+      const known = state.scene;
+      const near = (known.steps.filter((s) => s.n === state.currentStep || s.n === state.currentStep + 1));
+      const nearParts = known.parts.filter((p) => near.some((s) => s.partIds.includes(p.id)));
+      const nearFast = known.fasteners.filter((f) => near.some((s) => s.fastenerIds.includes(f.id)));
+      const fresh = [...update.addParts, ...update.updateParts];
+      const freshIds = new Set([...fresh.map((p) => p.id), ...update.addFasteners.map((f) => f.id)]);
+      boxPhoto(lastPhoto, findables(
+        [...fresh, ...nearParts.filter((p) => !freshIds.has(p.id))],
+        [...update.addFasteners, ...nearFast.filter((f) => !freshIds.has(f.id))],
+      ));
       state.scene = deps.mergeUpdate(state.scene, update);
       if (update.currentStep) state.currentStep = clampStep(update.currentStep);
       await reindex();
@@ -225,8 +250,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
     }
     const scene = state.scene!;
     const first = stepOf(scene, 1);
-    const hazard = scene.hazards[0] ? ` First, ${scene.hazards[0]}` : '';
-    const said = `This looks like ${scene.device}.${hazard} ${first ? `Step one. ${first.instruction}` : 'Tell me what you would like to do first.'}`.replace(/\s+/g, ' ').trim();
+    const said = introLine(scene.device, scene.hazards[0], first?.instruction);
     state.turns.push({ at: Date.now(), heard: g, said, action: 'answer', source: 'rules', chunkIds: [], look: { reason: 'start', ms: Date.now() - t0, ok: true }, ms: Date.now() - t0 });
     notify();
     await say(said);
@@ -319,10 +343,16 @@ export function createSession(deps: SessionDeps): GlanceSession {
 
   async function runTakeLook(): Promise<Turn | null> {
     if (!state.scene) return null;
+    // Without an offer, the photo goes with the user's last question (if they just asked one), so the cloud
+    // checks what they actually wanted to know ("is this even a washing machine?").
+    const last = [...state.turns].reverse().find((t) => t.heard !== '(look)');
+    const recentQ = last && last.source !== 'rules' && Date.now() - last.at < 3 * 60_000 ? last.heard : '';
     const p = pending ?? {
       reason: 'manual' as LookReason,
-      lookFor: 'what the user is showing now and whether the current step is done',
-      question: 'Look at what is in front of the camera now.',
+      lookFor: recentQ
+        ? `${recentQ} (also check what the user is showing now and whether the current step is done)`
+        : 'what the user is showing now and whether the current step is done',
+      question: recentQ || 'Look at what is in front of the camera now.',
       prompt: '',
     };
     pending = null;

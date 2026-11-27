@@ -173,13 +173,17 @@ export function focusIds(photo: LastPhoto | null, turns: Turn[], step?: { partId
     const q = new Set(tokenize(text));
     let best: string | null = null;
     let bestScore = 0;
+    let bestFit = 0;
     let tie = false;
     for (const m of photo.marks) {
       const words = new Set(tokenize(m.label));
       const shared = [...words].filter((w) => q.has(w));
       const score = shared.filter((w) => !VAGUE.has(w)).length * 2 + shared.filter((w) => VAGUE.has(w)).length;
-      if (score > bestScore) { best = m.id; bestScore = score; tie = false; }
-      else if (score === bestScore && score > 0) tie = true;
+      // Same score: the label with fewer extra words fits better ("safety pin" -> "Safety Pin and Seal",
+      // not "Valve Wheel and Safety Pin").
+      const fit = words.size ? shared.length / words.size : 0;
+      if (score > bestScore || (score === bestScore && score > 0 && fit > bestFit)) { best = m.id; bestScore = score; bestFit = fit; tie = false; }
+      else if (score === bestScore && score > 0 && fit === bestFit) tie = true;
     }
     return best && bestScore >= 2 && !tie ? [best] : [];
   };

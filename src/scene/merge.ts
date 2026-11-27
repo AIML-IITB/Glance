@@ -66,6 +66,7 @@ export const mergeUpdate: MergeUpdateFn = (scene, update) => {
     hazards: [...scene.hazards],
     unsure: [...new Set([...scene.unsure, ...(update.unsure ?? [])])],
     ...mergeNotes(scene.notes, update.notes),
+    device: update.device?.trim() || scene.device,
     version: scene.version + 1,
   };
 };

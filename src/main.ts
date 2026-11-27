@@ -95,6 +95,7 @@ const listener = createListener();
 const embedder = createEmbedder();
 const meter = new Meter();
 meter.onChange(() => render());
+speaker.onSpeaking(() => render());
 // Dev builds only (dropped from production): lets you inspect the meter from the console as `glance.meter`.
 if (__DEV__) {
   (globalThis as unknown as { glance: unknown }).glance = {
@@ -154,15 +155,18 @@ function render() {
   el.startBtn.textContent = started ? 'Restart' : 'Start';
   el.micBtn.disabled = !started || !listener.supported;
   el.micBtn.classList.toggle('live', ui.listening);
-  for (const b of [el.prevBtn, el.nextBtn, el.lookBtn]) b.disabled = !started || ui.busy;
+  // Busy only while a model or the cloud is working. While Glance is just talking, buttons stay live: pressing one
+  // stops the speech and runs (run() waits for the spoken reply to wind down).
+  const working = ui.busy && !!ui.pending && !speaker.speaking;
+  for (const b of [el.prevBtn, el.nextBtn, el.lookBtn]) b.disabled = !started || working;
   el.camEmpty.hidden = ui.source !== 'none';
-  el.camTools.hidden = ui.source === 'none' || ui.busy;
+  el.camTools.hidden = ui.source === 'none' || working;
   el.photoView.hidden = ui.source !== 'photo';
   el.photoChangeBtn.textContent = ui.source === 'photo' ? 'Change photo' : 'Use a photo';
   el.camOffBtn.textContent = ui.source === 'photo' ? 'Remove photo' : 'Turn off camera';
   el.camState.hidden = !ui.pending?.startsWith('Looking');
   const offer = session?.pendingLook ?? null;
-  el.offer.hidden = !offer || ui.busy;
+  el.offer.hidden = !offer || working;
   el.offerText.textContent = offer
     ? (offer.prompt || "That isn't in my notes. If it's about something you can show me, I can take a photo.") +
       (ui.source === 'photo' ? ' You are using an uploaded photo: press Change photo first if you want to send a different one.' : '')
@@ -248,6 +252,7 @@ const visibleCamera: Camera = {
   async capture(maxSide) {
     if (ui.source === 'photo') {
       if (!uploaded) throw new Error('No photo picked.');
+      setPending('Looking at the scene…');
       el.flash.classList.remove('on');
       void el.flash.offsetWidth;
       el.flash.classList.add('on');
@@ -304,7 +309,7 @@ function buildSession(f: GlanceFirebase): GlanceSession {
     guideModel,
     speaker,
     settings: { lowScoreThreshold: f.settings.lowScoreThreshold, maxLooks: f.settings.maxLooks },
-    onUpdate: () => { render(); scheduleSave(); },
+    onUpdate: () => { if (ui.pending?.startsWith('Looking')) ui.pending = null; render(); scheduleSave(); },
     voice: { slower: () => { speaker.rate -= 0.15; }, faster: () => { speaker.rate += 0.15; } },
     locate: (frame, items) => locate(locateModel, frame, items),
   });
@@ -317,6 +322,9 @@ function getGuideModel(f: GlanceFirebase) {
 }
 
 async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  // The previous action may still be finishing its speech (callers cancel it first): wait briefly instead of
+  // silently dropping the user's question or button press. A cloud look in progress still wins.
+  for (let i = 0; ui.busy && i < 60; i++) await new Promise((r) => setTimeout(r, 50));
   if (ui.busy) return undefined;
   ui.busy = true;
   render();

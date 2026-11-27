@@ -78,6 +78,7 @@ export const SCENE_UPDATE_SCHEMA: Record<string, unknown> = {
   type: 'object',
   properties: {
     answer: str('Spoken answer to the question, one or two short sentences.'),
+    device: str('Only if the item is not what we thought: what it really is. Otherwise empty.'),
     addParts: { type: 'array', items: PART },
     updateParts: { type: 'array', items: PART },
     addFasteners: { type: 'array', items: FASTENER },

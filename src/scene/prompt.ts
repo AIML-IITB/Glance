@@ -15,6 +15,7 @@ const STYLE = `Writing rules:
 export function firstLookPrompt(goal: string): string {
   return `You are Glance, a careful hands-free guide for hands-on jobs: repairing, using, setting up, cleaning or maintaining a device or object. The picture shows what the user wants to work with.
 The user's goal: "${goal}"
+First identify the item from what you SEE, not from the user's words: read brand, model and printed labels and program names. If it is not what the goal assumes (for example the goal says washing machine but the panel shows drying programs such as Cotton Dry, Iron Dry, AutoDry, so it is a tumble dryer), say what it really is in "device", put the mix-up in "unsure", and make step 1 tell the user plainly what the item is and what it can and cannot do; plan for what the user can really do with it.
 If the picture shows several similar items (for example two extinguishers), say which ones you see in "device" and "unsure", and plan for the one that best fits the goal, naming it clearly.
 
 Build a Scene Map as JSON:
@@ -60,6 +61,7 @@ Look for: "${ctx.lookFor}"
 
 Reply as JSON:
 - answer: a direct spoken answer in one or two short sentences. If the picture does not show enough, say what to show next.
+- device: ONLY if this picture shows the item is not what we thought (read its labels and markings), what it really is; then say so first in the answer and replace the steps from 1. Otherwise leave it empty.
 - addParts: new parts now visible. Use ids that continue the numbering (the next unused p number).
 - updateParts: existing parts (same id) whose name, where or purpose should change.
 - addFasteners: new fasteners now visible, ids continuing from the f numbers above.

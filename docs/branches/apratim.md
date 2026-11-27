@@ -112,6 +112,27 @@ What this branch adds on top of `main` (commit 5819be6, the first scaffold). Rea
     4. Nano's top note.
 - **Tests:** `tests/notes.test.ts` (10).
 
+### Fixes from a live run (fire extinguishers and a Bosch dryer)
+These were found by running the real app with real models on three phone photos: two extinguishers, a single CO2 extinguisher, and a Bosch machine.
+- **A question or button press while Glance was speaking was silently dropped.**
+  - `run()` dropped any action while the previous one was still finishing its speech. Prev, Next and Take photo were also disabled while Glance talked, and the "Take photo" offer was hidden while Glance was saying "press Take photo".
+  - Now `run()` waits up to 3 s for the speech to wind down (`src/main.ts`). Controls are disabled only while a model or the cloud is actually working (`working`), and the page re-renders when speech starts or stops.
+- **The opening line ran together:** "This looks like Two wall-mounted… right.. First, Fire hazard… Step one." New `introLine()` (`src/guide/session.ts`) gives "This looks like two wall-mounted… Safety first: … Step one: …". Common opening words are lower-cased, but brand names are not.
+- **Wrong item believed (a dryer called a washing machine).** The first look took the user's words ("wash my clothes") over the panel, which reads Cotton Dry, Iron Dry, AutoDry.
+  - The first-look prompt now identifies the item from what it sees (brand, labels, program names). If the goal assumes the wrong item, it says so in `device` and `unsure`, and step 1 explains it.
+  - A look again can correct the item through the new optional `SceneUpdate.device`, merged in `mergeUpdate`.
+  - Retested live: "Bosch Serie 4 tumble dryer… it cannot wash clothes with water", with drying steps.
+- **A manual Take photo sent a generic question.** With no offer pending, it now carries the user's last question, if one was asked in the last 3 minutes.
+- **The pin was not boxed on the new photo, so "what do I pull out first?" highlighted the whole extinguisher.**
+  - A look again only boxed what its answer was about. Now the locate call also asks for the parts of the current and next step, by their known names.
+  - Highlight ties ("safety pin" matched both "Safety Pin and Seal" and "Valve Wheel and Safety Pin") now go to the label with fewer extra words.
+  - Retested live: "Safety Pin and Seal" lights up on the CO2 photo, on the pin and seal.
+- **The "Looking at the scene…" pill stayed up while the answer was spoken.** It now clears when the look's answer arrives.
+- **Still open, seen in the run:**
+  - **The local model can be confidently wrong when the user challenges a fact.** "Is this even a washing machine?" got "Iron Dry and Cupboard Dry are washing programs." It should have asked to look.
+  - **Glance doesn't notice a changed photo by itself** in photo mode. The user has to press Take photo.
+  - **With nothing highlighted, every box shows its label,** and the labels overlap.
+
 ### Camera off / use a photo you already took
 - **What it does:** **Use a photo** (next to Start camera, and on the camera view as **Change photo**) lets the user pick an image file instead of using the live camera. Picking one turns the camera off.
   - **Turn off camera** stops the camera without picking a photo.

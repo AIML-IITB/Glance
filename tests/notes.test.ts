@@ -61,6 +61,13 @@ describe('focusIds uses the reply and the current step', () => {
   it('the part Glance told the user to touch', () => {
     expect(focusIds(photo, [turn({ heard: 'how do I use it', said: 'First pull out the safety pin, then turn the wheel.' })])).toEqual(['p1']);
   });
+  it('a tie goes to the label that fits better', () => {
+    const p2 = { ...photo, marks: [
+      { id: 'a', label: 'Valve Wheel and Safety Pin', kind: 'part' as const, box },
+      { id: 'b', label: 'Safety Pin and Seal', kind: 'part' as const, box },
+    ] };
+    expect(focusIds(p2, [turn({ heard: 'what do I pull out first?', said: 'Pull out the metal safety pin from the top handle.' })])).toEqual(['b']);
+  });
   it('the question still wins', () => {
     expect(focusIds(photo, [turn({ heard: 'where is the horn', said: 'Pull the safety pin first.' })])).toEqual(['p3']);
   });

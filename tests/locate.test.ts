@@ -108,7 +108,11 @@ describe('session boxes from locate', () => {
     await session.ask('where is the crown');
     await session.takeLook();
     await session.whenBoxed();
-    expect((loc.mock.calls.at(-1) as any)[1].map((i: { id: string }) => i.id)).toEqual(['p91', 'p90']);
+    const sent = (loc.mock.calls.at(-1) as any)[1].map((i: { id: string }) => i.id);
+    expect(sent.slice(0, 2)).toEqual(['p91', 'p90']);
+    // plus the parts of the current and next step, by their known names (e.g. the safety pin)
+    const near = S.steps.filter((x) => x.n === 1 || x.n === 2).flatMap((x) => [...x.partIds, ...x.fastenerIds]);
+    for (const id of near) expect(sent).toContain(id);
     expect(session.lastPhoto!.marks).toEqual([{ id: 'p91', label: 'crown', kind: 'part', box: [425, 595, 501, 622] }]);
     expect(session.lastPhoto!.focus).toEqual(['p91']);
   });

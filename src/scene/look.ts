@@ -242,6 +242,8 @@ export function parseSceneUpdate(text: string): SceneUpdate {
   };
   const notes = parseNotes(o.notes);
   if (notes.length) update.notes = notes;
+  const device = asStr(o.device);
+  if (device) update.device = device;
   // replaceStepsFrom with no replacement steps would silently delete the rest of the plan: ignore it.
   const from = asInt(o.replaceStepsFrom);
   if (from !== undefined && from >= 1 && update.steps.length) update.replaceStepsFrom = from;
