@@ -21,7 +21,7 @@ export function createCamera(): Camera {
   let videoEl: HTMLVideoElement | null = null;
 
   return {
-    async start(video: HTMLVideoElement): Promise<void> {
+    async start(video: HTMLVideoElement, opts?: { deviceId?: string }): Promise<void> {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('This browser cannot use the camera (needs HTTPS or localhost).');
       }
@@ -29,7 +29,9 @@ export function createCamera(): Camera {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: opts?.deviceId
+            ? { deviceId: { exact: opts.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+            : { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
         });
       } catch (err) {
         throw describeError(err);

@@ -34,6 +34,7 @@ const STEP = {
     fastenerIds: { type: 'array', items: { type: 'string' } },
     warning: str('Safety warning for this step, or empty string.'),
     doneWhen: str('How the user can tell this step is finished.'),
+    kind: { type: 'string', enum: ['action', 'location', 'inspection'], description: 'action = do something, location = find something, inspection = check something.' },
   },
   required: ['n', 'instruction', 'partIds', 'fastenerIds', 'doneWhen'],
 };
@@ -66,6 +67,15 @@ export const SCENE_UPDATE_SCHEMA: Record<string, unknown> = {
     steps: { type: 'array', items: STEP },
     currentStep: { type: 'integer', description: 'Step the user appears to be on, or 0 if unclear.' },
     unsure: strArray,
+    focus: {
+      type: 'object',
+      description: 'The one visible part the answer is about, or omit.',
+      properties: {
+        label: str('Short name of the part, e.g. "Battery connector".'),
+        box: { type: 'array', items: { type: 'integer' }, description: 'box_2d [ymin, xmin, ymax, xmax], each 0 to 1000.' },
+      },
+      required: ['label', 'box'],
+    },
   },
   required: ['answer', 'addParts', 'updateParts', 'addFasteners', 'steps', 'unsure'],
 };

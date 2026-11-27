@@ -1,6 +1,6 @@
 // Cloud looks: image first, then text; defensive parsing; retry on 429 / network errors.
 import type { FirstLookFn, LookAgainFn, ModelLike, ModelPart } from '../contracts';
-import type { Fastener, Frame, Part, SceneMap, SceneUpdate, Step } from '../types';
+import type { Fastener, Focus, Frame, Part, SceneMap, SceneUpdate, Step, StepKind } from '../types';
 import { firstLookPrompt, lookAgainPrompt } from './prompt';
 
 export interface LookOptions {
@@ -127,10 +127,26 @@ function parseSteps(raw: unknown): Step[] {
     };
     const w = asStr(r.warning);
     if (w) s.warning = w;
+    s.kind = asKind(r.kind);
     out.push(s);
   }
   // Order by the model's own numbering (stable), then renumber 1..n.
   return out.map((s, i) => ({ s, i })).sort((a, b) => a.s.n - b.s.n || a.i - b.i).map(({ s }, i) => ({ ...s, n: i + 1 }));
+}
+
+const KINDS: StepKind[] = ['action', 'location', 'inspection'];
+/** Unknown or missing kinds count as an action, the most common step. */
+export const asKind = (v: unknown): StepKind => (KINDS.includes(v as StepKind) ? (v as StepKind) : 'action');
+
+/** A valid 0..1000 box with min < max, or undefined. */
+function parseFocus(v: unknown): Focus | undefined {
+  if (!isRec(v)) return undefined;
+  const label = asStr(v.label);
+  const b = asArr(v.box).map((x) => asInt(x));
+  if (!label || b.length !== 4 || b.some((x) => x === undefined || x < 0 || x > 1000)) return undefined;
+  const [y0, x0, y1, x1] = b as number[];
+  if (y0 >= y1 || x0 >= x1) return undefined;
+  return { label, box: [y0, x0, y1, x1] };
 }
 
 function newId(): string {
@@ -181,6 +197,8 @@ export function parseSceneUpdate(text: string): SceneUpdate {
   if (from !== undefined && from >= 1) update.replaceStepsFrom = from;
   const cur = asInt(o.currentStep);
   if (cur !== undefined && cur >= 1) update.currentStep = cur;
+  const focus = parseFocus(o.focus);
+  if (focus) update.focus = focus;
   return update;
 }
 

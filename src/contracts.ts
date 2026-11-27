@@ -11,7 +11,7 @@ export interface ModelLike {
 // ---------- src/camera.ts (agent A) ----------
 export interface Camera {
   /** Asks for the camera (rear-facing on phones) and shows it in the <video>. */
-  start(video: HTMLVideoElement): Promise<void>;
+  start(video: HTMLVideoElement, opts?: { deviceId?: string }): Promise<void>;
   stop(): void;
   /** Grabs the current frame as JPEG, longest side <= maxSide (default 1280). */
   capture(maxSide?: number): Promise<Frame>;

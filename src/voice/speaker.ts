@@ -4,6 +4,8 @@ import type { Speaker } from '../contracts';
 export interface EventSpeaker extends Speaker {
   /** Called with true when speech starts and false when it ends. Returns an unsubscribe function. */
   onSpeaking(cb: (speaking: boolean) => void): () => void;
+  /** Called with the character index of each word as it is spoken (for lighting up subtitles). */
+  onWord(cb: (text: string, charIndex: number) => void): () => void;
 }
 
 export function pickEnglishVoice<T extends { lang: string; localService?: boolean }>(voices: T[]): T | null {
@@ -19,6 +21,7 @@ export function pickEnglishVoice<T extends { lang: string; localService?: boolea
 export function createSpeaker(): EventSpeaker {
   const synth: SpeechSynthesis | undefined = (globalThis as any).speechSynthesis;
   const listeners = new Set<(s: boolean) => void>();
+  const wordListeners = new Set<(text: string, charIndex: number) => void>();
   let speaking = false;
   const set = (s: boolean) => {
     if (speaking !== s) {
@@ -37,6 +40,12 @@ export function createSpeaker(): EventSpeaker {
         listeners.delete(cb);
       };
     },
+    onWord(cb) {
+      wordListeners.add(cb);
+      return () => {
+        wordListeners.delete(cb);
+      };
+    },
     say(text) {
       const Utt = (globalThis as any).SpeechSynthesisUtterance;
       if (!synth || !Utt || !text.trim()) return Promise.resolve();
@@ -52,7 +61,13 @@ export function createSpeaker(): EventSpeaker {
           set(false);
           resolve();
         };
-        u.onstart = () => set(true);
+        u.onstart = () => {
+          set(true);
+          wordListeners.forEach((l) => l(text, 0));
+        };
+        u.onboundary = (e: SpeechSynthesisEvent) => {
+          if (e.name === 'word') wordListeners.forEach((l) => l(text, e.charIndex));
+        };
         u.onend = finish;
         u.onerror = finish;
         set(true);

@@ -53,6 +53,11 @@ describe('parsing', () => {
     expect(parseGuideReply('```json\n{"action":"step_done","say":"Good. Next."}\n```', 'q').action).toBe('step_done');
     expect(parseGuideReply('Sure! {"action":"answer","say":"Ok"} bye', 'q').action).toBe('answer');
   });
+  it('reads a valid kind and ignores others', () => {
+    expect(parseGuideReply('{"action":"answer","say":"Left edge.","kind":"location"}', 'q').kind).toBe('location');
+    expect(parseGuideReply('{"action":"answer","say":"Ok.","kind":"dance"}', 'q').kind).toBeUndefined();
+  });
+
   it('fills look_for for need_look and strips markdown', () => {
     const r = parseGuideReply('{"action":"need_look","say":"**Let me** look"}', 'which cable');
     expect(r.look_for).toBe('which cable');
@@ -158,6 +163,13 @@ describe('session', () => {
     expect(deps.onUpdate).toHaveBeenCalled();
   });
 
+  it('start can leave the intro for the UI to say', async () => {
+    const { said, session } = setup();
+    await session.start(S.goal, { speak: false });
+    expect(said).toEqual([]);
+    expect(session.state.turns[0].said).toContain('Step one');
+  });
+
   it('start failure says so and rethrows', async () => {
     const { deps, said, session } = setup();
     (deps.firstLook as any).mockRejectedValueOnce(new Error('boom'));
@@ -230,6 +242,65 @@ describe('session', () => {
     await Promise.all([session.ask('one'), session.ask('two'), session.ask('three')]);
     expect(maxActive()).toBe(1);
     expect(session.state.turns.length).toBe(4);
+  });
+
+  it('a model that throws does not break the turn', async () => {
+    const { deps, said, session } = setup();
+    deps.guide = guide;
+    deps.guideModel = { generateContent: vi.fn(async () => { throw new Error('Nano crashed'); }) };
+    const s = createSession(deps);
+    await s.start(S.goal);
+    const t = await s.ask('what screwdriver do I need');
+    expect(t).not.toBeNull();
+    expect(s.state.turns.length).toBe(2);
+    expect(t?.source).toBe('rules');
+    expect(t?.look?.reason).toBe('model_asked');
+    expect(said.at(-1)).toBe('That is the battery plug.');
+  });
+
+  it('records the step and kind on each turn', async () => {
+    const { session } = setup({ replies: [{ action: 'answer', say: 'Left edge.', kind: 'location' }] });
+    await session.start(S.goal);
+    const t = await session.ask('where is the plug');
+    expect(t?.step).toBe(1);
+    expect(t?.kind).toBe('location');
+  });
+
+  it('goTo jumps, clamps and reads the step out', async () => {
+    const { said, session } = setup();
+    await session.start(S.goal);
+    await session.goTo(3);
+    expect(session.state.currentStep).toBe(3);
+    expect(said.at(-1)).toContain('Step 3');
+    await session.goTo(999);
+    expect(session.state.currentStep).toBe(S.steps.length);
+    await session.goTo(-5);
+    expect(session.state.currentStep).toBe(1);
+  });
+
+  it('cloud mode sends guide questions to the cloud model', async () => {
+    const { deps } = setup();
+    const cloud = fakeModel('');
+    deps.cloudGuideModel = cloud;
+    const s = createSession(deps);
+    await s.start(S.goal);
+    await s.ask('one');
+    expect((deps.guide as any).mock.calls.at(-1)[0]).toBe(deps.guideModel);
+    s.setCloudMode(true);
+    expect(s.cloudMode).toBe(true);
+    await s.ask('two');
+    expect((deps.guide as any).mock.calls.at(-1)[0]).toBe(cloud);
+    s.setCloudMode(false);
+    await s.ask('three');
+    expect((deps.guide as any).mock.calls.at(-1)[0]).toBe(deps.guideModel);
+  });
+
+  it('keeps the focus box from a look', async () => {
+    const { deps, session } = setup({ replies: [{ action: 'need_look', say: 'Let me take a look.' }] });
+    (deps.lookAgain as any).mockResolvedValueOnce({ answer: 'That one.', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [], focus: { label: 'Plug', box: [1, 2, 3, 4] } });
+    await session.start(S.goal);
+    const t = await session.ask('is this it');
+    expect(t?.focus).toEqual({ label: 'Plug', box: [1, 2, 3, 4] });
   });
 
   it('lookNow, nextStep, prevStep', async () => {

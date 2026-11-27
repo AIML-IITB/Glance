@@ -28,6 +28,9 @@ export interface Fastener {
   partId?: string;
 }
 
+/** What kind of task a step (or a spoken answer) is; the UI shows one icon per kind. */
+export type StepKind = 'action' | 'location' | 'inspection';
+
 export interface Step {
   /** 1-based. */
   n: number;
@@ -38,6 +41,8 @@ export interface Step {
   warning?: string;
   /** How the user can tell this step is finished. */
   doneWhen: string;
+  /** action = do something, location = find something, inspection = check something. */
+  kind?: StepKind;
 }
 
 export interface SceneMap {
@@ -73,6 +78,14 @@ export interface SceneUpdate {
   currentStep?: number;
   /** Things still unclear after this look. */
   unsure: string[];
+  /** The part the answer is about, boxed on the frame that was sent (0..1000, Gemini box_2d order). */
+  focus?: Focus;
+}
+
+export interface Focus {
+  label: string;
+  /** [ymin, xmin, ymax, xmax], each 0..1000 relative to the frame. */
+  box: [number, number, number, number];
 }
 
 // ---------- Retrieval (device) ----------
@@ -106,6 +119,8 @@ export interface GuideReply {
   say: string;
   /** For need_look: what the cloud should look for, e.g. "which connector the user is touching". */
   look_for?: string;
+  /** What kind of answer this is (shown as an icon). */
+  kind?: StepKind;
 }
 
 /** Why code decided to take a new frame. */
@@ -124,6 +139,12 @@ export interface Turn {
   /** Set if this turn triggered a look. */
   look?: { reason: LookReason; ms: number; ok: boolean };
   ms: number;
+  /** Step the user was on when this turn happened (1-based). */
+  step?: number;
+  /** Kind of answer, for the icon. */
+  kind?: StepKind;
+  /** Part the cloud boxed on the frame it looked at, if any. */
+  focus?: Focus;
 }
 
 export interface Session {

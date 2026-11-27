@@ -1,0 +1,502 @@
+// Talking: the phone is set down; Glance talks the user through the steps.
+// Voice back-and-forth by default; text via the pull tab; the camera only when needed.
+import type { GlanceSession } from '../guide/session';
+import type { Frame, Step, StepKind, Turn } from '../types';
+import { openCamera } from './camera-view';
+import { TINT, type Ctx, type Phase, type Who } from './ctx';
+import { $, el, leave, esc, frameUrl } from './dom';
+import { icon, KIND_ICON } from './icons';
+
+interface Line { who: Who; text: string; kind?: StepKind; step: number }
+
+export interface TalkView {
+  el: HTMLElement;
+  /** The session wants a photo (the cloud asked to look). Resolves when the user takes one. */
+  requestPhoto(): Promise<Frame>;
+  ask(text: string): Promise<void>;
+  openCamera(): Promise<void>;
+  /** Hide while another screen is on top (stops listening). */
+  setHidden(hidden: boolean): void;
+  destroy(): void;
+}
+
+export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void, onRestart: () => void): TalkView {
+  const st = session.state;
+  const total = () => st.scene?.steps.length ?? 0;
+  const stepOf = (n: number): Step | undefined => st.scene?.steps.find((s) => s.n === n);
+  let reached = st.currentStep;
+
+  const view = el(`
+<section class="screen enter talk" aria-label="Guide">
+  <div class="bg glow"></div>
+  <div class="bloom"></div>
+  <div class="layer talk-top">
+    <button class="glass gbtn" type="button" data-act="log" aria-label="Log">${icon('log', 20)}</button>
+    <button class="glass step-pill" type="button" data-act="steps" aria-label="Choose a step" aria-expanded="false">
+      <span class="n cond" data-el="stepn"></span><span class="segs" data-el="segs"></span>
+      <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+    </button>
+    <button class="glass gbtn" type="button" data-act="exit" aria-label="Exit and start over">${icon('exit', 20)}</button>
+  </div>
+  <div class="layer cloud-banner hidden" data-el="banner"><span class="fadein">${icon('askcloud', 18, 2.2)}Cloud mode<button type="button" data-act="cloud" aria-label="Leave cloud mode">${icon('close', 13, 2.6)}</button></span></div>
+  <div class="layer hero" data-el="hero"></div>
+  <div class="layer divider"></div>
+  <div class="layer transcript" role="log" aria-label="Conversation for this step" data-el="transcript">
+    <div class="transcript-inner">
+      <div class="hist" data-el="hist"></div>
+      <span class="who" data-el="who"><span class="dot" data-el="whoicon"></span><span data-el="wholabel"></span></span>
+      <div data-el="now"></div>
+    </div>
+  </div>
+  <div class="layer bars idle" aria-hidden="true">${[10, 18, 30, 22, 40, 28, 52, 34, 44, 24, 32, 16, 10, 20, 36, 26, 14].map((h, k) => `<span style="height:${h}px;animation-delay:${(k * 0.07).toFixed(2)}s"></span>`).join('')}</div>
+  <button class="layer type-tab" type="button" data-act="text" aria-label="Type instead">${icon('keyboard', 14)}<i></i></button>
+  <nav class="layer glass dock" aria-label="Controls">
+    <button class="gbtn plain" type="button" data-act="back" aria-label="Back one step">${icon('stepback', 24)}</button>
+    <button class="gbtn plain cloud-btn" type="button" data-act="cloud" aria-pressed="false" aria-label="Cloud mode: ask the cloud model">${icon('askcloud', 24)}</button>
+    <button class="talk-mic" type="button" data-act="mic" aria-label="Mute the microphone">${icon('mic', 28, 2.2)}</button>
+    <button class="gbtn plain cam-btn" type="button" data-act="camera" aria-label="Open the camera"><span class="halo hidden"></span><span class="halo late hidden"></span>${icon('camera', 22)}</button>
+    <button class="gbtn done-btn" type="button" data-act="done" aria-label="Step done, go to the next step">${icon('check', 24, 3)}</button>
+  </nav>
+</section>`);
+
+  const $v = <T extends Element = HTMLElement>(s: string) => $<T>(view, s);
+  const hero = $v('[data-el=hero]');
+  const hist = $v('[data-el=hist]');
+  const now = $v('[data-el=now]');
+  const whoIcon = $v('[data-el=whoicon]');
+  const whoLabel = $v('[data-el=wholabel]');
+  const bars = $v('.bars');
+  const micBtn = $v<HTMLButtonElement>('[data-act=mic]');
+  const camBtn = $v<HTMLButtonElement>('[data-act=camera]');
+  const cloudBtn = $v<HTMLButtonElement>('.cloud-btn');
+  const backBtn = $v<HTMLButtonElement>('[data-act=back]');
+  const pillBtn = $v<HTMLButtonElement>('[data-act=steps]');
+
+  // ---------- who is speaking: the tint ----------
+  let who: Who = 'device';
+  function setWho(w: Who) {
+    who = w;
+    view.style.setProperty('--tint', TINT[w].color);
+    view.style.setProperty('--tint-rgb', TINT[w].rgb);
+    whoIcon.innerHTML = icon(w === 'user' ? 'user' : w === 'cloud' ? 'cloud' : 'chip', 13, 2.6);
+    whoLabel.textContent = TINT[w].label;
+  }
+
+  // ---------- step pill + hero ----------
+  let focusTurn: Turn | null = null;
+  function paintStep() {
+    const n = st.currentStep;
+    reached = Math.max(reached, n);
+    $v('[data-el=stepn]').innerHTML = total() ? `${n}<small>/${total()}</small>` : '';
+    $v('[data-el=segs]').innerHTML = Array.from({ length: total() }, (_, k) => `<span class="${k + 1 < n ? 'done' : k + 1 === n ? 'now' : ''}"></span>`).join('');
+    backBtn.disabled = n <= 1;
+    if (focusTurn && focusTurn.step === n && ctx.frames.last) {
+      const [y0, x0, y1, x1] = focusTurn.focus!.box;
+      hero.innerHTML = `<div class="focus-card fadein"><img alt="The photo the cloud looked at, with ${esc(focusTurn.focus!.label)} boxed" src="${frameUrl(ctx.frames.last.base64)}">
+        <div class="focus-box" style="top:${y0 / 10}%;left:${x0 / 10}%;height:${(y1 - y0) / 10}%;width:${(x1 - x0) / 10}%"></div>
+        <span class="focus-label" style="top:calc(${y1 / 10}% + 8px);left:${Math.min(x0 / 10, 60)}%">${esc(focusTurn.focus!.label)}</span></div>`;
+      return;
+    }
+    if (asking && ctx.frames.last) {
+      hero.innerHTML = `<div class="focus-card fadein"><img alt="The last photo" src="${frameUrl(ctx.frames.last.base64)}" style="opacity:.75"></div>`;
+      return;
+    }
+    const s = stepOf(n);
+    const kind = s?.kind ?? 'action';
+    const key = `${n}|${s?.instruction}`;
+    if (hero.dataset.key === key) return;
+    hero.dataset.key = key;
+    hero.innerHTML = `<div class="hero-step fadein"><span class="kind-tile" role="img" aria-label="${kind} step">${icon(KIND_ICON[kind], 52)}</span><div class="t">${esc(s?.instruction ?? '')}</div></div>`;
+  }
+
+  // ---------- transcript for the current step ----------
+  function linesFor(step: number): Line[] {
+    const out: Line[] = [];
+    for (const t of st.turns) {
+      if ((t.step ?? 1) !== step) continue;
+      if (t.heard && t.heard !== '(manual look)' && t.look?.reason !== 'start') out.push({ who: 'user', text: t.heard, step });
+      if (t.said) out.push({ who: t.source === 'in_cloud' || t.look?.ok ? 'cloud' : 'device', text: t.said, kind: t.kind, step });
+    }
+    return out;
+  }
+
+  let speakingText = '';
+  let speakingAt = -1;
+  let interim = '';
+  // What the user just said, waiting for Retry or Confirm.
+  let pending = '';
+  // The first look may still be running when this screen opens: show it thinking until the intro speaks.
+  let waitingIntro = st.turns.length === 0;
+  let thinking: Phase = waitingIntro ? 'look' : 'idle';
+
+  function rowHtml(l: Line, size: number) {
+    const ic = l.who === 'user' ? 'user' : KIND_ICON[l.kind ?? 'action'];
+    return `<span class="i" style="color:${TINT[l.who].color}">${icon(ic, size, 2.2)}</span>`;
+  }
+
+  function paintTranscript() {
+    if (pending) {
+      setWho('user');
+      now.innerHTML = `<div class="now-line user"><p>${esc(pending)}</p></div>`;
+      return;
+    }
+    const lines = linesFor(st.currentStep);
+    let current: Line | null;
+    if (interim) current = { who: 'user', text: interim, step: st.currentStep };
+    else if (speakingText) current = { who: ctx.bus.aiWho, text: speakingText, step: st.currentStep, kind: lines.at(-1)?.kind };
+    else current = lines.at(-1) ?? null;
+    const past = lines.filter((l) => !current || l.text !== current.text);
+    if (current && !speakingText && !interim && past.length === lines.length) past.pop();
+    hist.innerHTML = past.map((l) => `<div class="hist-row">${rowHtml(l, 14)}<span class="x">${esc(l.text)}</span></div>`).join('');
+
+    if (thinking !== 'idle' && !speakingText && !interim) {
+      setWho(thinking === 'look' ? 'cloud' : (session.cloudMode ? 'cloud' : 'device'));
+      const label = thinking === 'look' ? 'Reading the photo' : 'Searching the guide';
+      now.innerHTML = `<div class="thinking fadein"><span class="s spinfast">${icon('think', 22, 2.2)}</span><span class="shimmer">${label}</span></div>`;
+      return;
+    }
+    if (!current) { now.innerHTML = ''; return; }
+    setWho(current.who);
+    const words = current.text.split(/\s+/).filter(Boolean);
+    const isUser = current.who === 'user';
+    let pos = 0;
+    const html = words.map((w) => {
+      const start = current!.text.indexOf(w, pos);
+      pos = start + w.length;
+      const lit = !isUser && (speakingText ? start <= speakingAt : true);
+      return `<span class="w${lit ? ' lit' : ''}">${esc(w)} </span>`;
+    }).join('');
+    now.innerHTML = `<div class="now-line${isUser ? ' user' : ''}">${isUser ? '' : rowHtml(current, 20)}<p>${html}</p></div>`;
+  }
+
+  // Pop-up with Retry / Confirm for what the user just said.
+  const confirmPop = el(`<div class="q-pop glass" role="group" aria-label="Send what you said?">
+    <button class="secondary" type="button" data-act="retry-q">${icon('mic', 18)}Retry</button>
+    <button class="primary" type="button" data-act="confirm-q">${icon('check', 18, 3)}Confirm</button></div>`);
+  function showConfirm(on: boolean) {
+    if (on) { view.append(confirmPop); confirmPop.classList.remove('out'); return; }
+    confirmPop.classList.add('out');
+    window.setTimeout(() => { if (!pending) confirmPop.remove(); }, 200);
+  }
+
+  // ---------- speech + listening ----------
+  let micMuted = false;
+  const offWord = ctx.speaker.onWord((text, idx) => {
+    if (text !== speakingText) { speakingText = text; thinking = 'idle'; interim = ''; waitingIntro = false; }
+    speakingAt = idx;
+    bars.classList.remove('idle');
+    paintTranscript();
+  });
+  const offSpeaking = ctx.speaker.onSpeaking((s) => {
+    if (s) { ctx.listener.pause(); bars.classList.remove('idle'); return; }
+    speakingAt = Number.MAX_SAFE_INTEGER;
+    paintTranscript();
+    speakingText = '';
+    bars.classList.add('idle');
+    if (!micMuted) ctx.listener.resume();
+  });
+  const offPhase = ctx.bus.onPhase((p) => { thinking = waitingIntro && p === 'idle' ? 'look' : p; paintTranscript(); });
+
+  function listen() {
+    if (!ctx.listener.supported) { micBtn.disabled = true; return; }
+    ctx.listener.start({
+      onInterim: (t) => { interim = t; bars.classList.remove('idle'); paintTranscript(); },
+      onFinal: (t) => {
+        interim = '';
+        bars.classList.add('idle');
+        if (!t.trim()) return;
+        pending = t.trim();
+        ctx.listener.pause();
+        paintTranscript();
+        showConfirm(true);
+      },
+    });
+    // Don't listen to Glance's own voice (the intro may still be playing).
+    if (ctx.speaker.speaking || micMuted) ctx.listener.pause();
+  }
+
+  async function ask(text: string) {
+    const q = text.trim();
+    if (!q) return;
+    if (asking) cancelPhoto();
+    focusTurn = null;
+    interim = q;
+    paintTranscript();
+    interim = '';
+    const turn = await session.ask(q);
+    if (turn?.focus && turn.look?.ok) focusTurn = turn;
+    paintAll();
+  }
+
+  // ---------- photo when the cloud asks ----------
+  let asking = false;
+  let photoResolve: ((f: Frame) => void) | null = null;
+  let photoReject: ((e: Error) => void) | null = null;
+  function setAsking(on: boolean) {
+    asking = on;
+    camBtn.classList.toggle('asking', on);
+    camBtn.classList.toggle('pulse', on);
+    camBtn.querySelectorAll('.halo').forEach((h) => h.classList.toggle('hidden', !on));
+    camBtn.setAttribute('aria-label', on ? 'Take the photo the cloud asked for' : 'Open the camera');
+    if (on) setWho('cloud');
+    paintStep();
+  }
+  function cancelPhoto() {
+    photoReject?.(new Error('Photo skipped'));
+    photoResolve = photoReject = null;
+    setAsking(false);
+  }
+  function setCloud(on: boolean) {
+    session.setCloudMode(on);
+    cloudBtn.setAttribute('aria-pressed', String(on));
+    $v('[data-el=banner]').classList.toggle('hidden', !on);
+    ctx.bus.aiWho = on ? 'cloud' : 'device';
+  }
+  async function openCam() {
+    ctx.listener.pause();
+    try {
+      const f = await openCamera(ctx, 'again').result;
+      ctx.frames.give(f);
+      // A photo means the user is asking the cloud: switch to cloud mode.
+      setCloud(true);
+      if (photoResolve) {
+        const r = photoResolve;
+        photoResolve = photoReject = null;
+        setAsking(false);
+        r(ctx.frames.take()!);
+      } else {
+        // The user chose to show the cloud something.
+        focusTurn = null;
+        const turn = await session.lookNow();
+        if (turn?.focus && turn.look?.ok) focusTurn = turn;
+        paintAll();
+      }
+    } catch {
+      /* closed the camera */
+    } finally {
+      if (!micMuted) ctx.listener.resume();
+    }
+  }
+
+  // ---------- overlays ----------
+  let overlay: HTMLElement | null = null;
+  function closeOverlay() {
+    if (!overlay) return;
+    const o = overlay;
+    overlay = null;
+    o.querySelectorAll('.dropdown,.sheet').forEach((d) => d.classList.remove('open'));
+    pillBtn.setAttribute('aria-expanded', 'false');
+    window.setTimeout(() => o.remove(), 360);
+  }
+  function openOverlay(html: string): HTMLElement {
+    closeOverlay();
+    const o = el(`<div>${html}</div>`);
+    o.prepend(el('<button class="scrim" type="button" tabindex="-1" aria-label="Close" data-act="close-overlay"></button>'));
+    view.append(o);
+    overlay = o;
+    requestAnimationFrame(() => o.querySelectorAll('.dropdown,.sheet').forEach((d) => d.classList.add('open')));
+    return o;
+  }
+
+  function allLines(): Line[] {
+    const out: Line[] = [];
+    for (let n = 1; n <= reached; n++) out.push(...linesFor(n));
+    return out;
+  }
+  function logRows(lines: Line[], big: boolean) {
+    let lastStep = 0;
+    return lines.map((l, i) => {
+      const head = big && l.step !== lastStep ? `<div class="grp cond" style="color:${l.step < st.currentStep ? '#34D17A' : l.step === st.currentStep ? '#FF7A1A' : '#9EA3AA'}">STEP ${l.step}</div>` : '';
+      lastStep = l.step;
+      const sc = l.step < st.currentStep ? '#34D17A' : l.step === st.currentStep ? '#FF7A1A' : '#9EA3AA';
+      return `${head}<div class="log-row" data-i="${i}">${rowHtml(l, big ? 17 : 15)}${big ? '' : `<span class="s cond" style="color:${sc}">${l.step}</span>`}<span class="x">${esc(l.text)}</span>
+        <button class="gbtn soft" type="button" data-act="replay" data-i="${i}" aria-label="Replay">${icon('speaker', 15)}</button>
+        <button class="gbtn soft" type="button" data-act="jump" data-i="${i}" aria-label="Continue from here">${icon('jump', 15)}</button></div>`;
+    }).join('') || '<p style="margin:8px;color:#9EA3AA">Nothing yet.</p>';
+  }
+  let logLines: Line[] = [];
+  function openLog() {
+    logLines = allLines();
+    const o = openOverlay(`<section class="dropdown glass" aria-label="Log"><div class="dd-head"><b>${icon('log', 18)}Log</b><span>
+      <button class="gbtn soft" type="button" data-act="fulllog" aria-label="Full screen log" style="width:36px;height:36px">${icon('expand', 16)}</button>
+      <button class="gbtn soft" type="button" data-act="close-overlay" aria-label="Close log" style="width:36px;height:36px">${icon('close', 16)}</button></span></div>
+      <div class="dd-list">${logRows(logLines, false)}</div></section>`);
+    const list = $(o, '.dd-list');
+    list.scrollTop = list.scrollHeight;
+  }
+  function openFullLog() {
+    logLines = allLines();
+    closeOverlay();
+    const o = el(`<section class="fullscreen" aria-label="Full log"><div class="head"><b>${icon('log', 22)}Log</b>
+      <button class="glass gbtn" type="button" data-act="close-full" aria-label="Close full log">${icon('close', 18)}</button></div>
+      <div class="legend"><span><i style="background:#FF7A1A"></i>You</span><span><i style="background:#4FD1E8"></i>On device</span><span><i style="background:#FFD21F"></i>Cloud</span>
+      <span>${icon('action', 15)}Action</span><span>${icon('location', 15)}Location</span><span>${icon('inspect', 15)}Inspection</span></div>
+      <div class="list">${logRows(logLines, true)}</div></section>`);
+    view.append(o);
+  }
+
+  let picked = st.currentStep;
+  function openSteps() {
+    picked = st.currentStep;
+    const rows = (st.scene?.steps ?? []).map((s) => {
+      const locked = s.n > reached;
+      const cls = [s.n < st.currentStep ? 'done' : '', s.n === st.currentStep ? 'now' : '', s.n === picked ? 'sel' : ''].join(' ');
+      return `<button class="step-opt ${cls}" type="button" role="option" data-act="pick" data-n="${s.n}" aria-selected="${s.n === picked}" ${locked ? 'disabled aria-disabled="true"' : ''}>
+        <span class="n cond">${s.n}</span><span class="x">${esc(s.instruction)}</span><span class="k">${icon(KIND_ICON[s.kind ?? 'action'], 17)}</span>
+        ${locked ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9EA3AA" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Locked until you reach it"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>` : ''}</button>`;
+    }).join('');
+    openOverlay(`<section class="dropdown glass" aria-label="Steps"><div class="dd-list" role="listbox" aria-label="Steps">${rows}</div>
+      <button class="primary" type="button" data-act="confirm-step">Go to step <span data-el="picked">${picked}</span></button></section>`);
+    pillBtn.setAttribute('aria-expanded', 'true');
+  }
+
+  function openText() {
+    const o = openOverlay(`<section class="sheet glass" aria-label="Type a question"><div class="handle"><i></i></div>
+      <form class="sheet-row" data-el="form">
+        <button class="gbtn soft" type="button" data-act="camera" aria-label="Attach a photo for the cloud" style="color:#FFD21F">${icon('camera', 20)}</button>
+        <label class="sheet-field"><span class="sr-only">Question</span><input type="text" placeholder="Ask Glance" enterkeyhint="send" autocomplete="off">
+        <button class="gbtn send-btn" type="submit" aria-label="Send">${icon('send', 18, 2.4)}</button></label>
+      </form>
+      <button class="back-voice" type="button" data-act="close-overlay">${icon('mic', 16)}Back to voice</button></section>`);
+    const input = $<HTMLInputElement>(o, 'input');
+    window.setTimeout(() => input.focus(), 300);
+    $(o, 'form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = input.value.trim();
+      if (!q) return;
+      input.value = '';
+      closeOverlay();
+      void ask(q);
+    });
+  }
+
+  function openExit() {
+    openOverlay(`<div class="modal-wrap fadein"><section class="modal glass" role="alertdialog" aria-label="Start over?">
+      <span class="ic">${icon('exit', 26)}</span><h2>Start over?</h2><p>The guide and the log will be cleared.</p>
+      <div class="row"><button class="secondary" type="button" data-act="close-overlay">Keep going</button><button class="primary" type="button" data-act="restart">Start over</button></div>
+      </section></div>`);
+  }
+
+  // ---------- actions ----------
+  view.addEventListener('click', (e) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+    if (!t) return;
+    const i = Number(t.dataset.i);
+    switch (t.dataset.act) {
+      case 'log': overlay ? closeOverlay() : openLog(); break;
+      case 'fulllog': openFullLog(); break;
+      case 'close-full': view.querySelector('.fullscreen')?.remove(); break;
+      case 'steps': overlay ? closeOverlay() : openSteps(); break;
+      case 'pick': {
+        picked = Number(t.dataset.n);
+        overlay?.querySelectorAll<HTMLElement>('.step-opt').forEach((b) => { const on = Number(b.dataset.n) === picked; b.classList.toggle('sel', on); b.setAttribute('aria-selected', String(on)); });
+        const p = overlay?.querySelector('[data-el=picked]');
+        if (p) p.textContent = String(picked);
+        break;
+      }
+      case 'confirm-step': closeOverlay(); void goTo(Math.min(picked, reached)); break;
+      case 'close-overlay': closeOverlay(); break;
+      case 'retry-q':
+      case 'confirm-q': {
+        const q = pending;
+        pending = '';
+        showConfirm(false);
+        if (!micMuted) ctx.listener.resume();
+        if (t.dataset.act === 'confirm-q') void ask(q); else paintTranscript();
+        break;
+      }
+      case 'text': openText(); break;
+      case 'exit': openExit(); break;
+      case 'restart': closeOverlay(); onRestart(); break;
+      case 'back': void goTo(st.currentStep - 1); break;
+      case 'done':
+        if (st.currentStep >= total()) { onFinish(); break; }
+        void goTo(st.currentStep + 1);
+        break;
+      case 'cloud': {
+        const on = !session.cloudMode;
+        setCloud(on);
+        void ctx.speaker.say(on ? 'Cloud mode. I will use the cloud model for your questions.' : 'Back on this device.');
+        break;
+      }
+      case 'camera': closeOverlay(); void openCam(); break;
+      case 'mic':
+        micMuted = !micMuted;
+        micBtn.classList.toggle('muted', micMuted);
+        micBtn.setAttribute('aria-label', micMuted ? 'Unmute the microphone' : 'Mute the microphone');
+        if (micMuted) ctx.listener.pause(); else ctx.listener.resume();
+        break;
+      case 'replay': {
+        const l = logLines[i];
+        if (!l) break;
+        view.querySelectorAll('.log-row').forEach((r) => r.classList.toggle('playing', Number((r as HTMLElement).dataset.i) === i));
+        ctx.bus.aiWho = l.who === 'user' ? 'device' : l.who;
+        void ctx.speaker.say(l.text);
+        break;
+      }
+      case 'jump': {
+        const l = logLines[i];
+        if (!l) break;
+        closeOverlay();
+        view.querySelector('.fullscreen')?.remove();
+        void goTo(l.step);
+        break;
+      }
+    }
+  });
+
+  async function goTo(n: number) {
+    if (n < 1 || n > total() || n > reached + 1) return;
+    focusTurn = null;
+    ctx.bus.aiWho = 'device';
+    reached = Math.max(reached, n);
+    const p = session.goTo(n);
+    paintAll();
+    await p;
+    paintAll();
+  }
+
+  const offUpdate = onSessionUpdate(() => paintAll());
+  function paintAll() {
+    paintStep();
+    paintTranscript();
+  }
+
+  ctx.root.append(view);
+  setWho('device');
+  paintAll();
+  listen();
+
+  return {
+    el: view,
+    requestPhoto() {
+      return new Promise<Frame>((resolve, reject) => {
+        photoResolve = resolve;
+        photoReject = reject;
+        setAsking(true);
+      });
+    },
+    ask,
+    openCamera: openCam,
+    setHidden(h: boolean) {
+      view.classList.toggle('hidden', h);
+      if (h) ctx.listener.pause(); else if (!micMuted) ctx.listener.resume();
+    },
+    destroy() {
+      cancelPhoto();
+      offWord(); offSpeaking(); offPhase(); offUpdate();
+      ctx.listener.stop();
+      leave(view);
+    },
+  };
+}
+
+// Session updates are broadcast by the app; screens subscribe here.
+const updateListeners = new Set<() => void>();
+export function emitSessionUpdate() {
+  updateListeners.forEach((l) => l());
+}
+function onSessionUpdate(cb: () => void): () => void {
+  updateListeners.add(cb);
+  return () => updateListeners.delete(cb);
+}

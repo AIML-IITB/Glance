@@ -1,8 +1,9 @@
 import type { GuideFn } from '../contracts';
-import type { GuideAction, GuideReply } from '../types';
+import type { GuideAction, GuideReply, StepKind } from '../types';
 import { buildGuidePrompt } from './prompt';
 
 const ACTIONS: GuideAction[] = ['answer', 'need_look', 'step_done'];
+const KINDS: StepKind[] = ['action', 'location', 'inspection'];
 
 export function parseGuideReply(raw: string, question: string): GuideReply {
   const fallback: GuideReply = { action: 'need_look', say: 'Let me take a look.', look_for: question };
@@ -20,6 +21,7 @@ export function parseGuideReply(raw: string, question: string): GuideReply {
     const lf = typeof o.look_for === 'string' ? o.look_for.trim() : '';
     if (o.action === 'need_look') reply.look_for = lf || question;
     else if (lf) reply.look_for = lf;
+    if (KINDS.includes(o.kind)) reply.kind = o.kind;
     return reply;
   } catch {
     return fallback;
