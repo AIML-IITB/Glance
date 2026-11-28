@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Glance paper background (the paper colour in public/app.css), so the system bars match the app. -->
+    <color name="glance_bg">#F3F1EC</color>
+    <color name="glance_ink">#161513</color>
+    <color name="glance_signal">#D9411A</color>
+</resources>

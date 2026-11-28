@@ -1,0 +1,13 @@
+{
+  "appId": "in.ac.iitb.aiml.glance",
+  "appName": "Glance",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "LIGHT"
+    }
+  }
+}

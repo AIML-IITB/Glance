@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Glance mark: viewfinder corners with a square dot on a third ("a quick look at one thing"). -->
+  <rect width="64" height="64" rx="14" fill="#F3F1EC"/>
+  <path d="M14 26V14h12M38 14h12v12M50 38v12H38M26 50H14V38" fill="none" stroke="#161513" stroke-width="4.5" stroke-linecap="square"/>
+  <rect x="35" y="21" width="8" height="8" fill="#D9411A"/>
+</svg>

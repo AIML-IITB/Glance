@@ -3,6 +3,7 @@
 //   node build.mjs --prod    production build for Firebase Hosting (no debug token in the bundle)
 import * as esbuild from 'esbuild';
 import { cp, mkdir, rm, access, readFile } from 'node:fs/promises';
+import { watch } from 'node:fs';
 
 const serve = process.argv.includes('--serve');
 const prod = process.argv.includes('--prod');
@@ -32,6 +33,10 @@ const options = {
 if (serve) {
   const ctx = await esbuild.context(options);
   await ctx.watch();
+  // Keep dist/ in step with public/ (CSS, HTML) while the dev server runs.
+  watch('public', { recursive: true }, () => {
+    cp('public', 'dist', { recursive: true }).catch((e) => console.error('Copying public/ failed:', e.message));
+  });
   const { port } = await ctx.serve({ servedir: 'dist', port: 5173 });
   console.log(`Glance dev server: http://localhost:${port}`);
 } else {

@@ -34,11 +34,22 @@ const STEP = {
     fastenerIds: { type: 'array', items: { type: 'string' } },
     warning: str('Safety warning for this step, or empty string.'),
     doneWhen: str('How the user can tell this step is finished.'),
+    kind: { type: 'string', enum: ['inspection', 'action', 'testing'], description: 'inspection = look at or check something, action = do something by hand, testing = try it out to confirm it works.' },
   },
   required: ['n', 'instruction', 'partIds', 'fastenerIds', 'doneWhen'],
 };
 
 const strArray = { type: 'array', items: { type: 'string' } };
+
+const NOTES = {
+  type: 'array',
+  description: 'Questions the user is likely to ask about this job, each with a short spoken answer.',
+  items: {
+    type: 'object',
+    properties: { q: str('A likely question, in the user\'s words.'), a: str('Its answer: one or two short spoken sentences.') },
+    required: ['q', 'a'],
+  },
+};
 
 /** SceneMap without id, version, createdAt (the code adds those). */
 export const SCENE_MAP_SCHEMA: Record<string, unknown> = {
@@ -46,19 +57,22 @@ export const SCENE_MAP_SCHEMA: Record<string, unknown> = {
   properties: {
     goal: str('The goal in the user\'s words.'),
     device: str('What the device is, e.g. "14-inch laptop, bottom cover removed".'),
+    summary: str('Spoken opening, two or three short sentences: what you see and the plan in brief.'),
     parts: { type: 'array', items: PART },
     fasteners: { type: 'array', items: FASTENER },
     steps: { type: 'array', items: STEP },
     hazards: strArray,
     unsure: strArray,
+    notes: NOTES,
   },
-  required: ['goal', 'device', 'parts', 'fasteners', 'steps', 'hazards', 'unsure'],
+  required: ['goal', 'device', 'summary', 'parts', 'fasteners', 'steps', 'hazards', 'unsure', 'notes'],
 };
 
 export const SCENE_UPDATE_SCHEMA: Record<string, unknown> = {
   type: 'object',
   properties: {
     answer: str('Spoken answer to the question, one or two short sentences.'),
+    device: str('Only if the item is not what we thought: what it really is. Otherwise empty.'),
     addParts: { type: 'array', items: PART },
     updateParts: { type: 'array', items: PART },
     addFasteners: { type: 'array', items: FASTENER },
@@ -66,6 +80,60 @@ export const SCENE_UPDATE_SCHEMA: Record<string, unknown> = {
     steps: { type: 'array', items: STEP },
     currentStep: { type: 'integer', description: 'Step the user appears to be on, or 0 if unclear.' },
     unsure: strArray,
+    notes: NOTES,
+    needNewPhoto: { type: 'boolean', description: 'Only for an earlier photo: true if it cannot answer the question and a new photo is needed.' },
+    newPhotoOf: str('If needNewPhoto: a short phrase naming what the user should photograph.'),
+    highlights: {
+      type: 'array',
+      description: 'The visible parts the answer is about or tells the user to touch, boxed in this picture (1 to 4).',
+      items: {
+        type: 'object',
+        properties: {
+          label: str('Short name of the part, e.g. "Battery connector".'),
+          box: { type: 'array', items: { type: 'integer' }, description: 'box_2d [ymin, xmin, ymax, xmax], each 0 to 1000.' },
+        },
+        required: ['label', 'box'],
+      },
+    },
   },
   required: ['answer', 'addParts', 'updateParts', 'addFasteners', 'steps', 'unsure'],
+};
+
+/** Find parts: every visible part, control or fastener, named and boxed (no goal needed). */
+export const PARTS_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          label: str('Short name of the part, e.g. "Power button".'),
+          box_2d: { type: 'array', items: { type: 'integer' }, description: '[ymin, xmin, ymax, xmax] normalised to 0-1000.' },
+        },
+        required: ['label', 'box_2d'],
+      },
+    },
+  },
+  required: ['items'],
+};
+
+/** "Find these named items": one tight box per item, Gemini's native box_2d format. */
+export const LOCATE_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          n: { type: 'integer', description: 'The number of the item in the list you were given.' },
+          label: str('The item name exactly as given.'),
+          box_2d: { type: 'array', items: { type: 'integer' }, description: '[ymin, xmin, ymax, xmax] normalised to 0-1000.' },
+        },
+        required: ['n', 'label', 'box_2d'],
+      },
+    },
+  },
+  required: ['items'],
 };

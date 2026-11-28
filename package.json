@@ -10,13 +10,21 @@
     "build": "node build.mjs --prod",
     "deploy": "node build.mjs --prod && firebase deploy --only hosting",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "android:sync": "node build.mjs && cap sync android",
+    "android:debug": "node build.mjs && cap sync android && cd android && ./gradlew assembleDebug"
   },
   "dependencies": {
+    "@capacitor-community/speech-recognition": "^7.0.1",
+    "@capacitor-community/text-to-speech": "^8.0.2",
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
     "@huggingface/transformers": "^4.3.2",
-    "firebase": "^13.4.0"
+    "firebase": "^13.4.0",
+    "kokoro-js": "^1.2.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "@types/jsdom": "^30.0.0",
     "esbuild": "^0.28.2",
     "jsdom": "^31.0.1",

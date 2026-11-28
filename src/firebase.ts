@@ -23,8 +23,8 @@ export interface GlanceSettings {
 export const DEFAULT_SETTINGS: GlanceSettings = {
   sceneModel: 'gemini-3.5-flash-lite',
   guideCloudModel: 'gemini-3.5-flash-lite',
-  lowScoreThreshold: 0.35,
-  maxLooks: 12,
+  lowScoreThreshold: 0.3,
+  maxLooks: 6,
 };
 
 export interface GlanceFirebase {
@@ -39,6 +39,8 @@ export interface GlanceFirebase {
    * response.inferenceSource says 'in_cloud' (shown as a badge). Nothing private is in a guide prompt.
    */
   guideModel(responseJsonSchema: Record<string, unknown>): GenerativeModel;
+  /** ONLY_IN_CLOUD guide replies, for cloud mode (the user chose to ask the cloud). */
+  cloudGuideModel(responseJsonSchema: Record<string, unknown>): GenerativeModel;
 }
 
 let instance: Promise<GlanceFirebase> | null = null;
@@ -102,7 +104,15 @@ async function init(): Promise<GlanceFirebase> {
     },
   });
 
-  return { app, ai, db, settings, sceneModel, guideModel };
+  const cloudGuideModel = (responseJsonSchema: Record<string, unknown>) => getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_IN_CLOUD,
+    inCloudParams: {
+      model: settings.guideCloudModel,
+      generationConfig: { temperature: 0.3, responseMimeType: 'application/json', responseJsonSchema },
+    },
+  });
+
+  return { app, ai, db, settings, sceneModel, guideModel, cloudGuideModel };
 }
 
 async function loadSettings(rc: RemoteConfig): Promise<GlanceSettings> {

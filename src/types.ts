@@ -1,6 +1,7 @@
 // Shared contracts for Glance. Every module builds against these types.
 // The cloud model LOOKS (a camera frame -> Scene Map / Scene Update). The on-device model TALKS (every turn).
-// Frames are sent only when the user starts or code decides to look again; they are never stored.
+// Frames are sent only when the user starts, sends a photo, or takes one Glance asked for; they are never stored.
+// Only the latest frame is kept in memory (to re-send it, and to show it with boxes on the talk screen).
 
 // ---------- Scene Map (made in the cloud from one frame + the user's goal) ----------
 
@@ -13,7 +14,13 @@ export interface Part {
   where: string;
   /** What it does, one line. */
   purpose: string;
+  /** Optional: where it is in the photo it was seen in, [ymin, xmin, ymax, xmax], each 0..1000. Parsed if the model
+   * gives it; the schemas don't ask for it (boxes come from findParts, highlights and the locate call). */
+  box?: Box;
 }
+
+/** Bounding box in Gemini's convention: [ymin, xmin, ymax, xmax], normalised to 0..1000. */
+export type Box = [number, number, number, number];
 
 export interface Fastener {
   /** "f1", "f2", … */
@@ -26,7 +33,12 @@ export interface Fastener {
   count: number;
   /** Part it holds, if any. */
   partId?: string;
+  /** Where it is in the photo it was seen in: [ymin, xmin, ymax, xmax], each 0..1000. */
+  box?: Box;
 }
+
+/** What kind of task a step (or a spoken answer) is; the UI shows one icon per kind. */
+export type StepKind = 'action' | 'location' | 'inspection' | 'testing';
 
 export interface Step {
   /** 1-based. */
@@ -38,6 +50,9 @@ export interface Step {
   warning?: string;
   /** How the user can tell this step is finished. */
   doneWhen: string;
+  /** inspection = look at or check something, action = do something by hand, testing = try it to confirm it works,
+   * location = find something (guide replies). */
+  kind?: StepKind;
 }
 
 export interface SceneMap {
@@ -46,6 +61,8 @@ export interface SceneMap {
   goal: string;
   /** What the model thinks the object is, e.g. "Lenovo ThinkPad-style 14-inch laptop, bottom panel up". */
   device: string;
+  /** Spoken opening: what the cloud sees and the plan in brief. */
+  summary?: string;
   parts: Part[];
   fasteners: Fastener[];
   steps: Step[];
@@ -53,6 +70,8 @@ export interface SceneMap {
   hazards: string[];
   /** Things the model could not identify with confidence; Glance asks for a closer look instead of guessing. */
   unsure: string[];
+  /** The cloud teaching the device: likely questions with answers, searched by the on-device guide. */
+  notes?: Note[];
   /** Incremented on every merged Scene Update. */
   version: number;
   createdAt: number;
@@ -62,6 +81,8 @@ export interface SceneMap {
 export interface SceneUpdate {
   /** Direct answer to the look_for question, one or two spoken sentences. */
   answer: string;
+  /** More notes the new photo lets the cloud answer. */
+  notes?: Note[];
   addParts: Part[];
   /** Parts whose name/where/purpose changed (matched by id). */
   updateParts: Part[];
@@ -73,11 +94,32 @@ export interface SceneUpdate {
   currentStep?: number;
   /** Things still unclear after this look. */
   unsure: string[];
+  /** The parts the answer is about, boxed on the frame that was sent (0..1000, Gemini box_2d order). */
+  highlights?: Focus[];
+  /** For a reused (earlier) photo: it can't answer this, so a new photo is needed, of `newPhotoOf`. */
+  needNewPhoto?: boolean;
+  newPhotoOf?: string;
+  /** Ids of parts/fasteners the answer is about (optional; the UI uses `highlights`). */
+  focus?: string[];
+  /** Optional: set only when a new photo shows the item is not what the first look thought. */
+  device?: string;
+}
+
+export interface Focus {
+  label: string;
+  /** [ymin, xmin, ymax, xmax], each 0..1000 relative to the frame. */
+  box: [number, number, number, number];
 }
 
 // ---------- Retrieval (device) ----------
 
-export type ChunkKind = 'step' | 'part' | 'fastener' | 'hazard' | 'device';
+/** A likely question and its answer, written ahead by the cloud for the on-device guide. */
+export interface Note {
+  q: string;
+  a: string;
+}
+
+export type ChunkKind = 'step' | 'part' | 'fastener' | 'hazard' | 'device' | 'note';
 
 export interface Chunk {
   /** Stable id, e.g. "step:3", "part:p2", "fastener:f1", "hazard:0", "device". */
@@ -106,10 +148,12 @@ export interface GuideReply {
   say: string;
   /** For need_look: what the cloud should look for, e.g. "which connector the user is touching". */
   look_for?: string;
+  /** What kind of answer this is (shown as an icon). */
+  kind?: StepKind;
 }
 
 /** Why code decided to take a new frame. */
-export type LookReason = 'start' | 'model_asked' | 'user_asked' | 'step_done' | 'low_score' | 'manual';
+export type LookReason = 'start' | 'model_asked' | 'user_asked' | 'step_done' | 'low_score' | 'manual' | 'location';
 
 export interface Turn {
   at: number;
@@ -122,8 +166,15 @@ export interface Turn {
   source: 'on_device' | 'in_cloud' | 'rules';
   chunkIds: string[];
   /** Set if this turn triggered a look. */
-  look?: { reason: LookReason; ms: number; ok: boolean };
+  /** reusedPhoto: the cloud answered from an earlier photo instead of a new one. */
+  look?: { reason: LookReason; ms: number; ok: boolean; reusedPhoto?: boolean };
   ms: number;
+  /** Step the user was on when this turn happened (1-based). */
+  step?: number;
+  /** Kind of answer, for the icon. */
+  kind?: StepKind;
+  /** Parts the cloud boxed on the frame it looked at, if any. */
+  highlights?: Focus[];
 }
 
 export interface Session {
@@ -135,6 +186,8 @@ export interface Session {
   /** Number of cloud looks so far (first look included). */
   looks: number;
   startedAt: number;
+  /** While the session waits for a photo: what it wants a photo of. */
+  photoOf?: string;
 }
 
 export interface Frame {

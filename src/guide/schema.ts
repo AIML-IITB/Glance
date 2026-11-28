@@ -4,6 +4,7 @@ export const GUIDE_SCHEMA = {
     action: { type: 'string', enum: ['answer', 'need_look', 'step_done'] },
     say: { type: 'string' },
     look_for: { type: 'string' },
+    kind: { type: 'string', enum: ['action', 'location', 'inspection'] },
   },
   required: ['action', 'say'],
 } as const;

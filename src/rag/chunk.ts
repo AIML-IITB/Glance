@@ -70,5 +70,10 @@ export const chunkScene: ChunkSceneFn = (scene: SceneMap): Chunk[] => {
     chunks.push({ id: `hazard:${i}`, kind: 'hazard', ref: String(i), text: `Safety hazard: ${sentence(h)}` }),
   );
 
+  // The cloud's teaching notes: likely questions answered ahead, so the device can answer them itself.
+  (scene.notes ?? []).forEach((n, i) =>
+    chunks.push({ id: `note:${i}`, kind: 'note', ref: String(i), text: `Question: ${sentence(n.q)} Answer: ${sentence(n.a)}` }),
+  );
+
   return chunks;
 };

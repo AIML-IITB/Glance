@@ -11,7 +11,7 @@ export interface ModelLike {
 // ---------- src/camera.ts (agent A) ----------
 export interface Camera {
   /** Asks for the camera (rear-facing on phones) and shows it in the <video>. */
-  start(video: HTMLVideoElement): Promise<void>;
+  start(video: HTMLVideoElement, opts?: { deviceId?: string }): Promise<void>;
   stop(): void;
   /** Grabs the current frame as JPEG, longest side <= maxSide (default 1280). */
   capture(maxSide?: number): Promise<Frame>;
@@ -25,8 +25,16 @@ export type FirstLookFn = (model: ModelLike, frame: Frame, goal: string) => Prom
 export type LookAgainFn = (
   model: ModelLike,
   frame: Frame,
-  ctx: { scene: SceneMap; currentStep: number; lookFor: string; question: string },
+  ctx: LookContext,
 ) => Promise<SceneUpdate>;
+export interface LookContext {
+  scene: SceneMap;
+  currentStep: number;
+  lookFor: string;
+  question: string;
+  /** Set when an earlier photo is sent again instead of a new one: how old it is and the step it was taken at. */
+  reused?: { ageSec: number; takenAtStep: number };
+}
 /** Pure: applies an update, bumps version, keeps ids unique. */
 export type MergeUpdateFn = (scene: SceneMap, update: SceneUpdate) => SceneMap;
 
@@ -58,6 +66,9 @@ export interface Listener {
   stop(): void;
 }
 
+/** Rejection message when the user skips a photo the session asked for. */
+export const PHOTO_SKIPPED = 'Photo skipped';
+
 export interface Speaker {
   say(text: string): Promise<void>;
   cancel(): void;
@@ -75,6 +86,8 @@ export interface GuideInput {
   goal: string;
   /** Last 2–3 exchanges, oldest first, for follow-ups like "and then?". */
   recent: { heard: string; said: string }[];
+  /** The whole job in brief (steps, parts, hazards, the cloud's notes), so the device isn't limited to the top hits. */
+  sheet?: string;
 }
 
 /** Nano (or the labelled cloud fallback) -> GuideReply. Must stay well under Nano's ~9k-token limit. */

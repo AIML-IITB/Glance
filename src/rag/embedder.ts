@@ -1,5 +1,6 @@
 // On-device embeddings via Transformers.js (WebGPU if available, else WASM).
 import type { Embedder } from '../contracts';
+import { webGpuUsable } from '../gpu';
 
 export interface EmbedderOptions {
   model?: string;
@@ -40,7 +41,7 @@ export function createEmbedder(opts: EmbedderOptions = {}): Embedder {
   async function load(onProgress?: (p: number) => void) {
     const tf = await import('@huggingface/transformers');
     const isBrowser = typeof window !== 'undefined' && typeof navigator !== 'undefined';
-    const hasGpu = isBrowser && !!(navigator as unknown as { gpu?: unknown }).gpu;
+    const hasGpu = isBrowser && (await webGpuUsable());
     const device = opts.device ?? (hasGpu ? 'webgpu' : isBrowser ? 'wasm' : 'cpu');
     const files = new Map<string, { loaded: number; total: number }>();
     const progress_callback = (e: { status?: string; file?: string; loaded?: number; total?: number }) => {

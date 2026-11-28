@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glance — three design directions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Archivo:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* Each direction is the same Glance talk screen, only the tokens change. */
+  body { margin: 0; background: #DAD7D0; font: 15px/1.4 'Instrument Sans', system-ui; color: #161513; }
+  header { padding: 36px 48px 8px; } header h1 { margin: 0; font-size: 28px; letter-spacing: -.02em; } header p { margin: 6px 0 0; color: #4A4741; max-width: 70ch; }
+  .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; padding: 28px 48px 48px; }
+  .dir h2 { margin: 0 0 4px; font-size: 18px; } .dir .why { margin: 0 0 14px; color: #4A4741; min-height: 64px; }
+  .chips { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; } .chips span { width: 46px; height: 46px; border-radius: 4px; display: flex; align-items: flex-end; padding: 3px; font: 9px 'IBM Plex Mono'; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+
+  .phone { width: 340px; height: 690px; border-radius: 30px; overflow: hidden; position: relative; background: var(--bg); color: var(--text); font-family: var(--sans); display: flex; flex-direction: column; box-shadow: 0 1px 0 rgba(0,0,0,.08), 0 20px 50px rgba(0,0,0,.18); }
+  .top { display: flex; align-items: center; gap: 10px; padding: 22px 18px 0; }
+  .num { font: 500 13px var(--mono); letter-spacing: .04em; } .num b { font-weight: 500; color: var(--text); } .num span { color: var(--muted); }
+  .prog { flex: 1; display: flex; gap: 3px; } .prog i { flex: 1; height: 2px; background: var(--rule); } .prog i.d { background: var(--text); } .prog i.n { background: var(--accent); height: 3px; }
+  .ib { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; color: var(--text); border-radius: 8px; }
+  .kick { margin: 26px 20px 8px; font: 500 11px var(--mono); letter-spacing: .1em; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .step { margin: 0 20px; font: var(--stepfont); letter-spacing: -.02em; border-left: 3px solid var(--device); padding-left: 12px; }
+  .shot { margin: 18px 20px 0; height: 150px; border-radius: var(--r); background: linear-gradient(135deg, #3F5A72, #24384A 60%, #6C7A54); position: relative; overflow: hidden; }
+  .shot::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, rgba(255,255,255,.04) 0 6px, transparent 6px 14px); }
+  .mk { position: absolute; left: 52%; top: 30%; width: 70px; height: 46px; color: var(--cloud);
+    background: linear-gradient(currentColor,currentColor) 0 0/12px 2px, linear-gradient(currentColor,currentColor) 0 0/2px 12px, linear-gradient(currentColor,currentColor) 100% 0/12px 2px, linear-gradient(currentColor,currentColor) 100% 0/2px 12px,
+      linear-gradient(currentColor,currentColor) 0 100%/12px 2px, linear-gradient(currentColor,currentColor) 0 100%/2px 12px, linear-gradient(currentColor,currentColor) 100% 100%/12px 2px, linear-gradient(currentColor,currentColor) 100% 100%/2px 12px; background-repeat: no-repeat; }
+  .mk b { position: absolute; left: -2px; top: calc(100% + 4px); white-space: nowrap; background: var(--cloud); color: var(--oncloud); font: 500 10px var(--mono); padding: 2px 6px; border-radius: 2px; }
+  .ans { margin: 18px 20px 0; flex: 1; } .who { font: 500 10.5px var(--mono); letter-spacing: .1em; color: var(--device); display: flex; gap: 6px; align-items: center; } .who i { width: 7px; height: 7px; background: currentColor; }
+  .ans p { margin: 6px 0 0; font-size: 19px; line-height: 1.3; } .ans .dim { color: var(--muted); }
+  .status { display: flex; justify-content: center; align-items: center; gap: 10px; font-size: 13.5px; padding: 8px 0 10px; color: var(--text); } .status em { font-style: normal; font: 500 11px var(--mono); letter-spacing: .06em; padding: 5px 9px; border: 1px solid var(--rule); border-radius: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--device); }
+  .dock { display: grid; grid-template-columns: repeat(5, 1fr); align-items: center; border-top: 1px solid var(--rule); padding: 10px 8px 22px; background: var(--dock); }
+  .dk { display: flex; flex-direction: column; align-items: center; gap: 5px; font: 500 9.5px var(--mono); letter-spacing: .08em; color: var(--muted); }
+  .dk .c { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; color: var(--text); }
+  .dk.mic .c { width: 58px; height: 58px; border-radius: 50%; background: var(--micbg); color: var(--micfg); }
+  .dk.done .c { border-radius: 10px; background: var(--donebg); color: var(--donefg); }
+  svg { display: block; }
+
+  /* Direction A — Workshop manual (editorial) */
+  .A { --bg: #F3F1EC; --text: #161513; --muted: #8A867E; --rule: #D6D2C9; --accent: #E2461C; --device: #161513; --cloud: #2F55C8; --oncloud: #F3F1EC; --dock: #F3F1EC;
+       --micbg: #161513; --micfg: #F3F1EC; --donebg: transparent; --donefg: #161513; --r: 4px; --sans: 'Instrument Sans'; --mono: 'IBM Plex Mono'; --stepfont: 600 27px/1.12 'Instrument Sans'; }
+  .A .dk.done .c { box-shadow: inset 0 0 0 1.5px #161513; }
+  /* Direction B — Contemporary industrial */
+  .B { --bg: #22211E; --text: #ECE7DC; --muted: #8F8A80; --rule: #3A3833; --accent: #E59B2E; --device: #ECE7DC; --cloud: #E59B2E; --oncloud: #22211E; --dock: #1B1A18;
+       --micbg: #ECE7DC; --micfg: #22211E; --donebg: #3A3833; --donefg: #ECE7DC; --r: 2px; --sans: 'Archivo'; --mono: 'JetBrains Mono'; --stepfont: 700 26px/1.1 'Archivo'; }
+  /* Direction C — Experimental: cobalt field */
+  .C { --bg: #ECE6D8; --text: #0E0E0C; --muted: #6E6A5F; --rule: #0E0E0C; --accent: #1F3BE0; --device: #0E0E0C; --cloud: #1F3BE0; --oncloud: #ECE6D8; --dock: #1F3BE0;
+       --micbg: #ECE6D8; --micfg: #1F3BE0; --donebg: #0E0E0C; --donefg: #ECE6D8; --r: 0; --sans: 'Bricolage Grotesque'; --mono: 'DM Mono'; --stepfont: 800 29px/1.02 'Bricolage Grotesque'; }
+  .C .dock { border-top: 2px solid #0E0E0C; } .C .dk { color: #CFD6FF; } .C .dk .c { color: #ECE6D8; } .C .step { border-left-width: 6px; }
+
+  .verdict { grid-column: 1 / -1; background: #F3F1EC; border-radius: 6px; padding: 18px 22px; } .verdict h2 { margin: 0 0 6px; font-size: 18px; } .verdict p { margin: 4px 0; max-width: 95ch; color: #34312C; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Glance — three directions on the same talk screen</h1>
+  <p>Same content in all three: step two of nine, a cloud answer with a highlighted part, Glance speaking, the dock. Only the tokens, type and marks change.</p>
+</header>
+<div class="board" id="board"></div>
+<script>
+  const I = {
+    log: '<path d="M4 6h16M4 12h10M4 18h13"/>',
+    exit: '<path d="M14 4h6v16h-6M10 8l-4 4 4 4M6 12h10"/>',
+    back: '<path d="M12 6l-6 6 6 6M19 6l-6 6 6 6"/>',
+    cloud: '<path d="M7 18h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 1.3A3.4 3.4 0 0 0 7 18z"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+    cam: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.5"/>',
+    done: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    inspect: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="M15 15l5 5"/>',
+  };
+  const svg = (n, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter">${I[n]}</svg>`;
+  const DIRS = [
+    { k: 'A', name: 'A — Workshop manual', why: 'Paper, ink and one signal colour, like a printed repair manual. On-device answers are set in ink; the cloud writes in "blue pencil", the way an editor marks a page. Readable at arm\'s length in a bright workshop.', chips: ['#F3F1EC', '#E9E6DF', '#161513', '#8A867E', '#E2461C', '#2F55C8'] },
+    { k: 'B', name: 'B — Contemporary industrial', why: 'Warm graphite and bone, with an amber signal taken from tool housings. Precise and calm, but close to the dark "AI tool" look we want to leave behind, and harder to read in daylight.', chips: ['#22211E', '#1B1A18', '#ECE7DC', '#8F8A80', '#E59B2E', '#3A3833'] },
+    { k: 'C', name: 'C — Experimental: cobalt field', why: 'Bone paper against a saturated cobalt dock, with heavy expressive type. Memorable and bold, but cobalt as both brand and cloud colour leaves no room to show which side answered.', chips: ['#ECE6D8', '#0E0E0C', '#1F3BE0', '#6E6A5F', '#CFD6FF', '#FFFFFF'] },
+  ];
+  const segs = Array.from({ length: 9 }, (_, i) => `<i class="${i < 1 ? 'd' : i === 1 ? 'n' : ''}"></i>`).join('');
+  document.getElementById('board').innerHTML = DIRS.map((d) => `
+    <section class="dir"><h2>${d.name}</h2><p class="why">${d.why}</p>
+      <div class="chips">${d.chips.map((c) => `<span style="background:${c};color:${['#161513','#22211E','#1B1A18','#0E0E0C','#1F3BE0','#3A3833'].includes(c) ? '#fff' : '#000'}">${c.slice(1)}</span>`).join('')}</div>
+      <div class="phone ${d.k}">
+        <div class="top"><span class="num"><b>02</b><span>/09</span></span><span class="prog">${segs}</span><span class="ib">${svg('log', 18)}</span><span class="ib">${svg('exit', 18)}</span></div>
+        <div class="kick">${svg('inspect', 14)}STEP 02 · INSPECT</div>
+        <div class="step">Find the memory slots under the metal shield in the middle of the board.</div>
+        <div class="shot"><span class="mk"><b>01 RAM SHIELD</b></span></div>
+        <div class="ans"><div class="who" style="color:var(--cloud)"><i style="background:none;box-shadow:inset 0 0 0 1.5px currentColor"></i>CLOUD</div><p>The RAM is under the metal shield in the centre <span class="dim">— highlighted.</span></p></div>
+        <div class="status"><span class="dot"></span>Glance is speaking<em>■ STOP</em></div>
+        <nav class="dock"><span class="dk"><span class="c">${svg('back')}</span>BACK</span><span class="dk"><span class="c">${svg('cloud')}</span>CLOUD</span><span class="dk mic"><span class="c">${svg('mic', 24)}</span></span><span class="dk"><span class="c">${svg('cam')}</span>PHOTO</span><span class="dk done"><span class="c">${svg('done')}</span>DONE</span></nav>
+      </div></section>`).join('') + `
+    <section class="verdict"><h2>Chosen: A — Workshop manual</h2>
+      <p>Glance is used at a workbench, glanced at from arm's length, often in a bright room. Ink on paper gives the strongest contrast there, and the repair-manual idea gives every decision a reason: steps are set like a manual, part callouts use corner brackets and numbers, on-device answers are ink and the cloud's marks are blue pencil.</p>
+      <p>B is refined but stays close to the dark AI-tool look and loses contrast in daylight. C is the most striking, but one colour can't be both the brand and "the cloud", which is information users need.</p></section>`;
+</script>
+</body>
+</html>
