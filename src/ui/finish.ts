@@ -14,11 +14,10 @@ export function showFinish(ctx: Ctx, session: GlanceSession, onNotYet: (text?: s
 
   const view = el(`
 <section class="screen enter" aria-label="Finish">
-  <div class="bg glow" style="--tint-rgb:52, 209, 122"></div>
-  <div class="glass finish-top"><span class="cond" style="font-size:20px;font-weight:700;color:#34D17A">${total}<span style="color:#9EA3AA;font-weight:500">/${total}</span></span>
+  <div class="finish-top"><span class="n">${String(total).padStart(2, '0')}<small>/${String(total).padStart(2, '0')}</small></span>
     <span class="segs">${Array.from({ length: total }, () => '<span class="done"></span>').join('')}</span></div>
   <div class="finish-mid">
-    <span class="big-check"><span class="halo" style="color:rgba(52,209,122,0.6)"></span><span>${icon('check', 96, 2.4)}</span></span>
+    <span class="big-check"><span class="halo"></span><span>${icon('check', 44)}</span></span>
     <div data-el="msg"></div>
   </div>
   <div class="finish-actions" data-el="actions"></div>
@@ -27,25 +26,25 @@ export function showFinish(ctx: Ctx, session: GlanceSession, onNotYet: (text?: s
   const actions = $(view, '[data-el=actions]');
 
   function ask() {
-    msg.innerHTML = `<h1 class="fadein"><span style="color:#4FD1E8">Is the repair</span> done?</h1>`;
-    actions.innerHTML = `<button class="glass gbtn" type="button" data-act="photo" aria-label="Check with a photo">${icon('camera', 24)}</button>
+    msg.innerHTML = `<h1 class="fadein"><span class="q">Is the job</span> done?</h1>`;
+    actions.innerHTML = `<button class="gbtn" type="button" data-act="photo" aria-label="Check with a photo">${icon('camera', 24)}</button>
       <button class="secondary" type="button" data-act="no">Not yet</button>
       <button class="yes" type="button" data-act="yes">${icon('check', 20, 3)}Yes, done</button>`;
     ctx.bus.aiWho = 'device';
     void ctx.speaker.say('Is the repair done?');
   }
   function done() {
-    msg.innerHTML = `<h1 class="fadein" style="color:#34D17A">Nice work.</h1>
+    msg.innerHTML = `<h1 class="fadein ok">Nice work.</h1>
       <div class="stats fadein">
-        <span style="color:#34D17A">${icon('steps', 22)}<b class="cond">${total}/${total}</b></span>
-        <span style="color:#FFD21F">${icon('cloud', 22)}<span class="dots" style="height:26px;align-items:center">${dots}</span></span>
-        <span style="color:#4FD1E8">${icon('chip', 22)}<b class="cond">${onDevice}</b></span>
+        <span><b>${total}/${total}</b><small>Steps done</small></span>
+        <span><span class="dots">${dots}</span><small>Cloud looks</small></span>
+        <span><b>${onDevice}</b><small>Answers on device</small></span>
       </div>`;
     actions.innerHTML = `<button class="primary" type="button" data-act="new">New repair</button>`;
   }
   function notYet() {
-    msg.innerHTML = `<h1 class="fadein" style="font-size:30px;color:#4FD1E8">OK. What's left?</h1>`;
-    actions.innerHTML = `<form class="goal-bar lit" style="flex:1" data-el="form"><span class="sr-only">What is left?</span>
+    msg.innerHTML = `<h1 class="fadein">OK. <span class="q">What's left?</span></h1>`;
+    actions.innerHTML = `<form class="goal-bar lit" data-el="form"><span class="sr-only">What is left?</span>
       <input type="text" placeholder="Say or type what's left" enterkeyhint="send" autocomplete="off">
       <button class="goal-send" type="submit" aria-label="Send">${icon('send', 22, 2.4)}</button></form>`;
     const form = $(view, '[data-el=form]');

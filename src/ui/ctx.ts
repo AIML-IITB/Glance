@@ -8,10 +8,10 @@ import type { KokoroSpeaker } from '../voice/kokoro';
 /** Who is talking: decides the screen tint. */
 export type Who = 'user' | 'device' | 'cloud';
 
-export const TINT: Record<Who, { color: string; rgb: string; label: string }> = {
-  user: { color: '#FF7A1A', rgb: '255, 122, 26', label: 'You' },
-  device: { color: '#4FD1E8', rgb: '79, 209, 232', label: 'On device' },
-  cloud: { color: '#FFD21F', rgb: '255, 210, 31', label: 'Cloud' },
+export const TINT: Record<Who, { color: string; label: string }> = {
+  user: { color: 'var(--you)', label: 'You' },
+  device: { color: 'var(--device)', label: 'On device' },
+  cloud: { color: 'var(--cloud)', label: 'Cloud' },
 };
 
 /** What the models are doing right now (drives the thinking indicator). */

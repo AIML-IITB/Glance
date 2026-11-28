@@ -6,7 +6,7 @@ import type { Frame, Step, StepKind, Turn } from '../types';
 import { openCamera } from './camera-view';
 import { TINT, type Ctx, type Phase, type Who } from './ctx';
 import { $, el, leave, esc } from './dom';
-import { icon, KIND_ICON } from './icons';
+import { icon, KIND_ICON, KIND_WORD } from './icons';
 import { shotHtml } from './marks';
 import { declutter } from './labels';
 import { splitStepReading } from './step-text';
@@ -35,16 +35,14 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
 
   const view = el(`
 <section class="screen enter talk" aria-label="Guide">
-  <div class="bg glow"></div>
-  <div class="bloom"></div>
   <div class="layer talk-top">
-    <button class="glass gbtn" type="button" data-act="log" aria-label="Log">${icon('log', 20)}</button>
-    <button class="glass step-pill" type="button" data-act="steps" aria-label="Choose a step" aria-expanded="false">
-      <span class="n cond" data-el="stepn"></span><span class="segs" data-el="segs"></span>
-      <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+    <button class="gbtn" type="button" data-act="log" aria-label="Log">${icon('log', 20)}</button>
+    <button class="step-pill" type="button" data-act="steps" aria-label="Choose a step" aria-expanded="false">
+      <span class="n" data-el="stepn"></span><span class="segs" data-el="segs"></span>
+      <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
     </button>
-    <button class="glass gbtn speed-btn cond" type="button" data-act="speed" aria-label="Speech speed">${speedLabel(ctx.speaker.speed)}</button>
-    <button class="glass gbtn" type="button" data-act="exit" aria-label="Exit and start over">${icon('exit', 20)}</button>
+    <button class="gbtn speed-btn" type="button" data-act="speed" aria-label="Speech speed">${speedLabel(ctx.speaker.speed)}</button>
+    <button class="gbtn" type="button" data-act="exit" aria-label="Exit and start over">${icon('exit', 20)}</button>
   </div>
   <div class="layer cloud-banner hidden" data-el="banner"><span class="fadein">${icon('askcloud', 18, 2.2)}Cloud mode<button type="button" data-act="cloud" aria-label="Leave cloud mode">${icon('close', 13, 2.6)}</button></span></div>
   <div class="layer hero" data-el="hero"></div>
@@ -57,16 +55,16 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     </div>
   </div>
   <div class="layer voice-status" data-el="status" data-state="idle" role="status" aria-live="polite">
-    <span class="vs-pill glass"><span class="vs-ic" data-el="vsic" aria-hidden="true"></span><span class="vs-text" data-el="vstext"></span>
+    <span class="vs-pill"><span class="vs-ic" data-el="vsic" aria-hidden="true"></span><span class="vs-text" data-el="vstext"></span>
     <button class="vs-stop hidden" type="button" data-act="skip-voice" aria-label="Stop Glance talking"><i></i>Stop</button></span>
   </div>
   <button class="layer type-tab" type="button" data-act="text" aria-label="Type instead">${icon('keyboard', 14)}Type</button>
-  <nav class="layer glass dock" aria-label="Controls">
-    <button class="gbtn plain" type="button" data-act="back" aria-label="Back one step">${icon('stepback', 24)}</button>
-    <button class="gbtn plain cloud-btn" type="button" data-act="cloud" aria-pressed="false" aria-label="Cloud mode: ask the cloud model">${icon('askcloud', 24)}</button>
-    <button class="mic-toggle" type="button" data-act="mic" aria-pressed="false" aria-label="Microphone off. Tap to talk to Glance.">${icon('mic', 26, 2.2)}</button>
-    <button class="gbtn plain cam-btn" type="button" data-act="camera" aria-label="Open the camera"><span class="halo hidden"></span><span class="halo late hidden"></span>${icon('camera', 22)}</button>
-    <button class="gbtn done-btn" type="button" data-act="done" aria-label="Step done, go to the next step">${icon('check', 24, 3)}</button>
+  <nav class="layer dock" aria-label="Controls">
+    <button class="gbtn" type="button" data-act="back" data-label="Back" aria-label="Back one step">${icon('stepback', 22)}</button>
+    <button class="gbtn cloud-btn" type="button" data-act="cloud" data-label="Cloud" aria-pressed="false" aria-label="Cloud mode: ask the cloud model">${icon('askcloud', 22)}</button>
+    <button class="mic-toggle" type="button" data-act="mic" aria-pressed="false" aria-label="Microphone off. Tap to talk to Glance.">${icon('mic', 24)}</button>
+    <button class="gbtn cam-btn" type="button" data-act="camera" data-label="Photo" aria-label="Open the camera"><span class="halo hidden"></span><span class="halo late hidden"></span>${icon('camera', 22)}</button>
+    <button class="gbtn done-btn" type="button" data-act="done" data-label="Done" aria-label="Step done, go to the next step">${icon('check', 22)}</button>
   </nav>
 </section>`);
 
@@ -75,6 +73,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   const hist = $v('[data-el=hist]');
   const now = $v('[data-el=now]');
   const whoIcon = $v('[data-el=whoicon]');
+  const whoEl = $v('[data-el=who]');
   const whoLabel = $v('[data-el=wholabel]');
   const status = $v('[data-el=status]');
   const statusIc = $v('[data-el=vsic]');
@@ -90,9 +89,9 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   function setWho(w: Who) {
     who = w;
     view.style.setProperty('--tint', TINT[w].color);
-    view.style.setProperty('--tint-rgb', TINT[w].rgb);
-    whoIcon.innerHTML = icon(w === 'user' ? 'user' : w === 'cloud' ? 'cloud' : 'chip', 13, 2.6);
+    whoIcon.innerHTML = '';
     whoLabel.textContent = TINT[w].label;
+    whoEl.dataset.who = w;
   }
 
   // ---------- step pill + hero ----------
@@ -100,7 +99,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   function paintStep() {
     const n = st.currentStep;
     reached = Math.max(reached, n);
-    $v('[data-el=stepn]').innerHTML = total() ? `${n}<small>/${total()}</small>` : '';
+    $v('[data-el=stepn]').innerHTML = total() ? `${String(n).padStart(2, '0')}<small>/${String(total()).padStart(2, '0')}</small>` : '';
     $v('[data-el=segs]').innerHTML = Array.from({ length: total() }, (_, k) => `<span class="${k + 1 < n ? 'done' : k + 1 === n ? 'now' : ''}"></span>`).join('');
     backBtn.disabled = n <= 1;
     if (asking) {
@@ -132,7 +131,12 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     const key = `${n}|${s?.instruction}`;
     if (hero.dataset.key === key) return;
     hero.dataset.key = key;
-    hero.innerHTML = `<div class="hero-step fadein"><span class="kind-tile" role="img" aria-label="${kind} step">${icon(KIND_ICON[kind], 52)}</span><div class="t">${esc(s?.instruction ?? '')}</div></div>`;
+    if (!s) {
+      // The first look is still running: no plan yet.
+      hero.innerHTML = `<div class="hero-step fadein"><span class="kick label">First look</span><div class="t pending"><span class="shimmer">Planning the steps</span></div></div>`;
+      return;
+    }
+    hero.innerHTML = `<div class="hero-step fadein"><span class="kick label">${icon(KIND_ICON[kind], 16)}<b>${KIND_WORD[kind]}</b> · Step ${String(n).padStart(2, '0')} of ${String(total()).padStart(2, '0')}</span><div class="t">${esc(s?.instruction ?? '')}</div></div>`;
   }
 
   // ---------- transcript for the current step ----------
@@ -405,20 +409,20 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   function logRows(lines: Line[], big: boolean) {
     let lastStep = 0;
     return lines.map((l, i) => {
-      const head = big && l.step !== lastStep ? `<div class="grp cond" style="color:${l.step < st.currentStep ? '#34D17A' : l.step === st.currentStep ? '#FF7A1A' : '#9EA3AA'}">STEP ${l.step}</div>` : '';
+      const sc = l.step < st.currentStep ? 'done' : l.step === st.currentStep ? 'now' : '';
+      const head = big && l.step !== lastStep ? `<div class="grp ${sc}">STEP ${String(l.step).padStart(2, '0')}</div>` : '';
       lastStep = l.step;
-      const sc = l.step < st.currentStep ? '#34D17A' : l.step === st.currentStep ? '#FF7A1A' : '#9EA3AA';
-      return `${head}<div class="log-row" data-i="${i}">${rowHtml(l, big ? 17 : 15)}${big ? '' : `<span class="s cond" style="color:${sc}">${l.step}</span>`}<span class="x">${esc(l.text)}</span>
+      return `${head}<div class="log-row" data-i="${i}">${rowHtml(l, 16)}${big ? '' : `<span class="s ${sc}">${String(l.step).padStart(2, '0')}</span>`}<span class="x">${esc(l.text)}</span>
         <button class="gbtn soft" type="button" data-act="replay" data-i="${i}" aria-label="Replay">${icon('speaker', 15)}</button>
         <button class="gbtn soft" type="button" data-act="jump" data-i="${i}" aria-label="Continue from here">${icon('jump', 15)}</button></div>`;
-    }).join('') || '<p style="margin:8px;color:#9EA3AA">Nothing yet.</p>';
+    }).join('') || '<p class="log-empty">Nothing yet.</p>';
   }
   let logLines: Line[] = [];
   function openLog() {
     logLines = allLines();
     const o = openOverlay(`<section class="dropdown glass" aria-label="Log"><div class="dd-head"><b>${icon('log', 18)}Log</b><span>
-      <button class="gbtn soft" type="button" data-act="fulllog" aria-label="Full screen log" style="width:36px;height:36px">${icon('expand', 16)}</button>
-      <button class="gbtn soft" type="button" data-act="close-overlay" aria-label="Close log" style="width:36px;height:36px">${icon('close', 16)}</button></span></div>
+      <button class="gbtn soft" type="button" data-act="fulllog" aria-label="Full screen log">${icon('expand', 16)}</button>
+      <button class="gbtn soft" type="button" data-act="close-overlay" aria-label="Close log">${icon('close', 16)}</button></span></div>
       <div class="dd-list">${logRows(logLines, false)}</div></section>`);
     const list = $(o, '.dd-list');
     list.scrollTop = list.scrollHeight;
@@ -427,8 +431,8 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     logLines = allLines();
     closeOverlay();
     const o = el(`<section class="fullscreen" aria-label="Full log"><div class="head"><b>${icon('log', 22)}Log</b>
-      <button class="glass gbtn" type="button" data-act="close-full" aria-label="Close full log">${icon('close', 18)}</button></div>
-      <div class="legend"><span><i style="background:#FF7A1A"></i>You</span><span><i style="background:#4FD1E8"></i>On device</span><span><i style="background:#FFD21F"></i>Cloud</span>
+      <button class="gbtn" type="button" data-act="close-full" aria-label="Close full log">${icon('close', 20)}</button></div>
+      <div class="legend"><span><i class="you"></i>You</span><span><i class="device"></i>On device</span><span><i class="cloud"></i>Cloud</span>
       <span>${icon('action', 15)}Action</span><span>${icon('location', 15)}Location</span><span>${icon('inspect', 15)}Inspection</span><span>${icon('test', 15)}Testing</span></div>
       <div class="list">${logRows(logLines, true)}</div></section>`);
     view.append(o);
@@ -441,18 +445,18 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       const locked = s.n > reached;
       const cls = [s.n < st.currentStep ? 'done' : '', s.n === st.currentStep ? 'now' : '', s.n === picked ? 'sel' : ''].join(' ');
       return `<button class="step-opt ${cls}" type="button" role="option" data-act="pick" data-n="${s.n}" aria-selected="${s.n === picked}" ${locked ? 'disabled aria-disabled="true"' : ''}>
-        <span class="n cond">${s.n}</span><span class="x">${esc(s.instruction)}</span><span class="k">${icon(KIND_ICON[s.kind ?? 'action'], 17)}</span>
-        ${locked ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9EA3AA" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Locked until you reach it"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>` : ''}</button>`;
+        <span class="n">${String(s.n).padStart(2, '0')}</span><span class="x">${esc(s.instruction)}</span><span class="k">${icon(KIND_ICON[s.kind ?? 'action'], 17)}</span>
+        ${locked ? `<svg class="lock" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square" role="img" aria-label="Locked until you reach it"><path d="M5 11h14v10H5z"></path><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>` : ''}</button>`;
     }).join('');
     openOverlay(`<section class="dropdown glass" aria-label="Steps"><div class="dd-list" role="listbox" aria-label="Steps">${rows}</div>
-      <button class="primary" type="button" data-act="confirm-step">Go to step <span data-el="picked">${picked}</span></button></section>`);
+      <button class="primary" type="button" data-act="confirm-step">Go to step&nbsp;<span data-el="picked">${picked}</span></button></section>`);
     pillBtn.setAttribute('aria-expanded', 'true');
   }
 
   function openText() {
     const o = openOverlay(`<section class="sheet glass" aria-label="Type a question"><div class="handle"><i></i></div>
       <form class="sheet-row" data-el="form">
-        <button class="gbtn soft" type="button" data-act="camera" aria-label="Attach a photo for the cloud" style="color:#FFD21F">${icon('camera', 20)}</button>
+        <button class="gbtn soft cam-attach" type="button" data-act="camera" aria-label="Attach a photo for the cloud">${icon('camera', 20)}</button>
         <label class="sheet-field"><span class="sr-only">Question</span><input type="text" placeholder="Ask Glance" enterkeyhint="send" autocomplete="off">
         <button class="gbtn send-btn" type="submit" aria-label="Send">${icon('send', 18, 2.4)}</button></label>
       </form>

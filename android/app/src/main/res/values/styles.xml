@@ -13,18 +13,18 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
-        <!-- Dark system bars with light icons, matching the app (Android 15 draws edge to edge; Capacitor pads
+        <!-- Paper system bars with dark icons, matching the app (Android 15 draws edge to edge; Capacitor pads
              the web view, so the window background shows behind the status and navigation bars). -->
         <item name="android:windowBackground">@color/glance_bg</item>
         <item name="android:statusBarColor">@color/glance_bg</item>
         <item name="android:navigationBarColor">@color/glance_bg</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">@drawable/splash</item>
+        <item name="android:background">@color/glance_bg</item>
         <item name="windowSplashScreenBackground">@color/glance_bg</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>

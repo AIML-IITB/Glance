@@ -22,20 +22,20 @@ export function openCamera(ctx: Ctx, mode: CameraMode, onGoal?: (text: string, f
   <p class="cam-error hidden" role="alert"></p>
   <div class="topbar">
     ${mode === 'again'
-      ? `<button class="glass gbtn" type="button" data-act="close" aria-label="Close the camera">${icon('close', 20)}</button>`
-      : '<span style="width:48px"></span>'}
-    <button class="glass gbtn hidden" type="button" data-act="flash" aria-label="Flash" aria-pressed="false">${icon('flash', 20)}</button>
+      ? `<button class="gbtn" type="button" data-act="close" aria-label="Close the camera">${icon('close', 20)}</button>`
+      : '<span class="cam-spacer"></span>'}
+    <button class="gbtn hidden" type="button" data-act="flash" aria-label="Flash" aria-pressed="false">${icon('flash', 20)}</button>
   </div>
   <div class="cam-subtitle hidden" data-el="sub"><span class="chip-user">${icon('user', 16, 2.4)}</span><p data-el="subtext"></p></div>
   <div class="cam-controls">
-    <label class="glass gallery-btn" aria-label="Choose from gallery">${icon('gallery', 22)}<input type="file" accept="image/*" class="sr-only" data-el="file"></label>
+    <label class="gallery-btn" aria-label="Choose from gallery">${icon('gallery', 22)}<input type="file" accept="image/*" class="sr-only" data-el="file"></label>
     <button class="shutter" type="button" data-el="shutter" aria-label="Take a photo. Space works too.">
-      <svg width="92" height="92" viewBox="0 0 92 92" aria-hidden="true"><circle cx="46" cy="46" r="42" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="5"></circle></svg>
+      <svg width="84" height="84" viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="39" fill="none"></circle></svg>
       <span class="core"></span>
     </button>
     ${mode === 'first'
       ? `<button class="mic-toggle" type="button" data-act="mic" aria-pressed="false" aria-label="Microphone off. Tap to say what you want to fix.">${icon('mic', 22)}</button>`
-      : `<button class="glass gbtn" type="button" data-act="mic" style="width:56px;height:56px" aria-label="Back to the talk screen">${icon('camera', 22)}</button>`}
+      : `<button class="gbtn wide" type="button" data-act="mic" aria-label="Back to the talk screen">${icon('camera', 22)}</button>`}
   </div>
 </section>`);
 
@@ -71,7 +71,7 @@ export function openCamera(ctx: Ctx, mode: CameraMode, onGoal?: (text: string, f
     sub.classList.remove('hidden');
     ctx.listener.start({
       onFinal: (t) => { goalText = `${goalText} ${t}`.trim(); subtext.textContent = goalText; onGoal?.(goalText, true); },
-      onInterim: (t) => { subtext.innerHTML = `${esc(goalText)} <span style="color:rgba(237,238,239,0.55)">${esc(t)}</span>`; onGoal?.(`${goalText} ${t}`.trim(), false); },
+      onInterim: (t) => { subtext.innerHTML = `${esc(goalText)} <span class="interim">${esc(t)}</span>`; onGoal?.(`${goalText} ${t}`.trim(), false); },
     });
   };
   const stopListening = () => {

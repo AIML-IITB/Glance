@@ -13,7 +13,7 @@ import { icon, type IconName } from './icons';
 const STAGES: { label: string; icon: IconName; at: number }[] = [
   { label: 'Frame', icon: 'camera', at: 40 },
   { label: 'Device', icon: 'todevice', at: 80 },
-  { label: 'Parts', icon: 'screw', at: 87 },
+  { label: 'Parts', icon: 'part', at: 87 },
   { label: 'Steps', icon: 'steps', at: 94 },
   { label: 'Solution', icon: 'flag', at: 100 },
 ];
@@ -33,15 +33,16 @@ export function showLoading(ctx: Ctx, session: GlanceSession, frame: Frame, onRe
   const view = el(`
 <section class="screen enter load" aria-label="First look">
   <div class="bg"></div>
-  <div class="looks"><span class="glass pill" role="img" aria-label="Cloud looks used">${icon('cloud', 18, 2.2)}<span class="dots">${dots}</span></span></div>
+  <div class="looks"><span class="pill" role="img" aria-label="Cloud looks used">${icon('cloud', 18, 2.2)}<span class="dots">${dots}</span></span></div>
   <div class="load-col">
     <div class="shot-area">
-      ${shotHtml(frame, 'Your photo', [], `<span class="finding glass" data-el="finding"><span class="spinfast">${icon('think', 16, 2.2)}</span><span class="shimmer">Finding parts</span></span>`)}
+      ${shotHtml(frame, 'Your photo', [], `<span class="finding" data-el="finding"><span class="spinfast">${icon('think', 16, 2.2)}</span><span class="shimmer">Finding parts</span></span>`)}
     </div>
+    <div class="load-head"><span class="label">First look</span><h2>What are we fixing?</h2><p>Glance is marking the parts it can see. Say or type the job, and it plans the steps.</p></div>
     <div class="stages" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">${stages}</div>
     <label class="goal-bar">
       <span class="sr-only">What are we fixing?</span>
-      <input type="text" placeholder="What are we fixing?" enterkeyhint="send" autocomplete="off">
+      <input type="text" placeholder="Say or type the job" enterkeyhint="send" autocomplete="off">
       <button class="mic-toggle" type="button" aria-pressed="false" aria-label="Microphone off. Tap to say the goal.">${icon('mic', 22)}</button>
     </label>
   </div>

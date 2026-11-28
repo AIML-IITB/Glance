@@ -93,7 +93,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 | `src/voice/` | Speech in (`listener.ts`; Android: `native-listener.ts`), Kokoro voice (`kokoro.ts`; Android: `native-speaker.ts`), word timing (`timing.ts`) |
 | `src/ui/` | Screens: `start`, `camera-view`, `loading`, `talk`, `finish`; `marks.ts` draws boxes on photos, `labels.ts` keeps their labels apart |
 | `android/` | The Android app (Capacitor) |
-| `public/` | `index.html`, `app.css` (industrial palette, glass panels) |
+| `public/` | `index.html`, `app.css` (the "Workshop manual" design system: tokens, components), `icon.svg` (the Glance mark) |
 | `tests/` | Unit tests |
 | `eval/` | Model evals (skipped by default) |
 

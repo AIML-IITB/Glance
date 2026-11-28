@@ -56,11 +56,15 @@ Glance is a hands-free repair guide for the Firebase #BuildHybridAI hackathon (d
   - A spoken question shows a Retry/Confirm pop-up (`.q-pop`) before it is sent.
   - It shows "Reading the photo" thinking until the intro starts speaking.
   - Taking a photo switches on cloud mode.
-- `public/app.css`: industrial palette.
-  - Colours: user/actions `#FF7A1A`, on-device `#4FD1E8`, cloud `#FFD21F`, done `#34D17A`, recording `#FF3B30`, background `#0C0D0E`.
-  - Fonts: Barlow and Barlow Condensed. Glass panels.
-  - `.screen` has `isolation: isolate`, so the newest screen always covers older ones. Without it the talk dock showed through the camera.
-- Design reference: the Claude Design canvas, page "Mobile v2".
+- `public/app.css`: the "Workshop manual" design system (exploration and rationale: `docs/design/directions.html`).
+  - All colours, type, spacing, radii, motion and the one shadow are tokens at the top of the file; components use the role tokens (`--bg`, `--text`, `--muted`, `--line`, `--you`, `--device`, `--cloud`, `--rec`, `--done`). Don't hard-code colours in components or in TS markup.
+  - Palette: paper `#F3F1EC`, ink `#161513`, signal vermilion `#D9411A` (you, your voice, the main action, recording), blue pencil `#2D52C4` (the cloud: its answers, its marks on photos), ok green `#2C7349`. On-device answers are ink.
+  - Type: Instrument Sans (UI and display) and IBM Plex Mono (labels, step numbers, provenance tags, part callouts). Labels use `.label`.
+  - Provenance tag `.who`: ink square = on device, open blue square = cloud, signal square = you.
+  - Photo callouts (`.mark`): corner brackets only (the part stays visible) with a numbered blue label; the same corners as the Glance mark and the camera viewfinder.
+  - Layout: full screen on phones; from 960px wide the talk screen is two columns (step or photo left, conversation right) and loading/start/finish switch to wider compositions.
+  - No glass, glow, grid backgrounds or pills; hierarchy from type, hairline rules and spacing.
+- Icons (`src/ui/icons.ts`): one family on a 24-unit grid, square caps, mitred joins, one weight scaled by size (the stroke-width argument is ignored). `mark()` draws the Glance mark (viewfinder corners + a signal square on a third). `public/icon.svg` and the Android launcher vector use the same mark.
 
 ## Android app (Capacitor, `android/`)
 - `npm run android:debug` builds the web app (dev build, so the debug token is in it), syncs it into `android/` and builds `app-debug.apk`. The copied web files (`android/app/src/main/assets/public`) are git-ignored; never commit them. Never share the debug APK publicly.
@@ -68,8 +72,7 @@ Glance is a hands-free repair guide for the Firebase #BuildHybridAI hackathon (d
 - Inside the app (`Capacitor.isNativePlatform()` in `src/main.ts`): speech in is Android's recogniser (`src/voice/native-listener.ts`), speech out is Android's TTS (`src/voice/native-speaker.ts`, Kokoro was ~10 s per short sentence on the phone CPU). Guide answers fall back to the cloud (no Nano in WebViews).
 - WebViews expose `navigator.gpu` without an adapter: `src/gpu.ts` (`webGpuUsable`) checks for a real adapter before Kokoro or the embedder pick WebGPU.
 - Debugging: debug builds allow Chrome DevTools on the WebView (`chrome://inspect`, or `adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>`).
-- System bars: `plugins.SystemBars.style = DARK` in `capacitor.config.json` (light icons); the theme sets the dark window background.
-- Launcher icon: `res/drawable/glance_launcher_foreground.xml` (vector) on `#FF7A1A`.
+- Launcher icon: `res/drawable/glance_launcher_foreground.xml` (vector Glance mark, ink + signal) on paper `#F3F1EC`. System bars: `SystemBars.style = LIGHT` (dark icons on paper).
 
 ## Gotchas
 - The dev server copies `public/` to `dist/` and now watches it. A server started before that fix serves stale CSS; restart `npm run dev`.
