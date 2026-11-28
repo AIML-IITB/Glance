@@ -17,7 +17,7 @@ import { requestPhoto, sessionUpdated, startApp } from './ui/app';
 import { Bus, Frames, type Ctx } from './ui/ctx';
 import { esc } from './ui/dom';
 import { createListener } from './voice/listener';
-import { createSpeaker } from './voice/speaker';
+import { createKokoroSpeaker } from './voice/kokoro';
 
 const root = document.getElementById('app')!;
 
@@ -31,7 +31,11 @@ async function boot() {
   const bus = new Bus();
   const frames = new Frames();
   const device = createCamera();
-  const speaker = createSpeaker();
+  const speaker = createKokoroSpeaker();
+  // The voice model (~80 MB, cached after the first visit) loads while the user takes the first photo.
+  speaker.load().catch((e) => console.error('Glance: Kokoro voice failed to load', e));
+  // Dev only: try the voice from the console, e.g. glanceSay('Step one. Unplug the kettle.')
+  if (__DEV__) (window as unknown as { glanceSay: (t: string) => Promise<void> }).glanceSay = (t) => speaker.say(t);
   const listener = createListener();
 
   // Models. Each look gets the model with its own JSON schema.

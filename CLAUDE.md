@@ -20,7 +20,8 @@ Glance is a hands-free repair guide for the Firebase #BuildHybridAI hackathon (d
 ## Stack
 - Vanilla TypeScript, esbuild (`build.mjs`), firebase 13 (AI Logic), Remote Config, App Check (debug token in dev).
 - Inference modes: `ONLY_IN_CLOUD` for the scene and cloud-guide models; `PREFER_ON_DEVICE` for the guide.
-- Voice: Web Speech API. `createListener` handles speech in; `createSpeaker` handles speech out and emits `onWord` from boundary events, used for karaoke text.
+- Voice in: Web Speech API (`createListener`).
+- Voice out: Kokoro-82M on the device via `kokoro-js` (`src/voice/kokoro.ts`, voice `af_heart`, WebGPU or wasm). It speaks sentence by sentence, preparing the next while one plays. Karaoke word timing is estimated by character position (`src/voice/timing.ts`). The model (~80 MB) loads at startup and is cached. In dev, `glanceSay('text')` in the browser console speaks a line. The old Web Speech speaker (`createSpeaker`) is unused. Kokoro does not work in Safari (its phonemizer never finishes starting up); adi decided Safari is not supported. Use Chrome.
 - Retrieval: Transformers.js bge-small embeddings, falling back to BM25.
 - firebase 13 `Part` types need `type`; the SDK adds it at runtime, so models are cast via `asModel`.
 - Commands: `npm run dev` (serve and watch, port 5173), `npm test` (vitest, 62 pass), `npm run typecheck`.

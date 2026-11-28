@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
-    "firebase": "^13.4.0"
+    "firebase": "^13.4.0",
+    "kokoro-js": "^1.2.1"
   },
   "devDependencies": {
     "@types/jsdom": "^30.0.0",
