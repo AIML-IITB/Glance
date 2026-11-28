@@ -13,6 +13,8 @@ export interface Part {
   where: string;
   /** What it does, one line. */
   purpose: string;
+  /** When the photo shows several similar items (see Choice): the id of the one this part belongs to ("c2"). */
+  of?: string;
 }
 
 export interface Fastener {
@@ -63,9 +65,35 @@ export interface SceneMap {
   unsure: string[];
   /** The cloud teaching the device: likely questions with answers, searched by the on-device guide. */
   notes?: Note[];
+  /**
+   * The photo shows several similar items the user could mean (two extinguishers): one plan per item, written in
+   * the first look, so the device can switch when the user says which one, without asking the cloud.
+   */
+  choices?: Choice[];
+  /** Id of the choice the steps are for (the cloud's best guess until the user says). */
+  chosen?: string;
+  /** True once the user has said which item they are using. */
+  chosenByUser?: boolean;
   /** Incremented on every merged Scene Update. */
   version: number;
   createdAt: number;
+}
+
+/** One of several similar items in the photo, with its own plan. */
+export interface Choice {
+  /** "c1", "c2", ... */
+  id: string;
+  /** What the user would call it: "CO2 extinguisher". */
+  label: string;
+  /** How to tell it apart, in words: "the black one on the right, with a horn". */
+  tell: string;
+  /** Other words the user might use for it: "carbon dioxide", "black one", "right one". */
+  aliases: string[];
+  /** The item, as specifically as the cloud can tell. */
+  device: string;
+  steps: Step[];
+  /** Notes about this item only. */
+  notes?: Note[];
 }
 
 /** Returned by a "look again": changes to merge into the current Scene Map. */
@@ -90,10 +118,14 @@ export interface SceneUpdate {
   /** For a reused (earlier) photo: it can't answer this, so a new photo is needed, of `newPhotoOf`. */
   needNewPhoto?: boolean;
   newPhotoOf?: string;
+  /** Only when the photo shows the item is not what the scene thought: what it really is. */
+  device?: string;
 }
 
 export interface Focus {
   label: string;
+  /** The part, fastener or choice this box belongs to ("p3", "f1", "c2"), when known. */
+  id?: string;
   /** [ymin, xmin, ymax, xmax], each 0..1000 relative to the frame. */
   box: [number, number, number, number];
 }
@@ -137,6 +169,8 @@ export interface GuideReply {
   look_for?: string;
   /** What kind of answer this is (shown as an icon). */
   kind?: StepKind;
+  /** Optional: a photo of this would make the answer surer. Glance offers it; it never insists. */
+  photo_hint?: string;
 }
 
 /** Why code decided to take a new frame. */
@@ -162,6 +196,10 @@ export interface Turn {
   kind?: StepKind;
   /** Parts the cloud boxed on the frame it looked at, if any. */
   highlights?: Focus[];
+  /** Parts picked on the device (no cloud call) from the boxes already known on the last photo. */
+  localMarks?: Focus[];
+  /** A photo Glance suggests (never required): what it would like to see. */
+  photoHint?: string;
 }
 
 export interface Session {

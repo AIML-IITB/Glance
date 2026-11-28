@@ -1,7 +1,7 @@
 // Cloud looks: image first, then text; defensive parsing; retry on 429 / network errors.
 import type { FirstLookFn, LookAgainFn, ModelLike, ModelPart } from '../contracts';
-import type { Fastener, Focus, Frame, Note, Part, SceneMap, SceneUpdate, Step, StepKind } from '../types';
-import { findPartsPrompt, firstLookPrompt, lookAgainPrompt } from './prompt';
+import type { Choice, Fastener, Focus, Frame, Note, Part, SceneMap, SceneUpdate, Step, StepKind } from '../types';
+import { findPartsPrompt, firstLookPrompt, locatePrompt, lookAgainPrompt } from './prompt';
 
 export interface LookOptions {
   /** Waits between retries in ms. Default 3s, 8s, 20s. */
@@ -96,7 +96,10 @@ function parseParts(raw: unknown, remap?: Map<string, string>): Part[] {
     if (!isRec(r)) continue;
     const name = asStr(r.name);
     if (!name) continue;
-    out.push({ id: asStr(r.id), name, where: asStr(r.where), purpose: asStr(r.purpose) });
+    const p: Part = { id: asStr(r.id), name, where: asStr(r.where), purpose: asStr(r.purpose) };
+    const of = asStr(r.of);
+    if (of) p.of = of;
+    out.push(p);
   }
   return uniquify(out, 'p', remap);
 }
@@ -197,17 +200,23 @@ export function parseSceneMap(text: string, goal: string): SceneMap {
     if (f.partId) f.partId = partRemap.get(f.partId) ?? f.partId;
     if (f.partId && !partIds.has(f.partId)) delete f.partId;
   }
-  const steps = parseSteps(o.steps).map((s) => ({
+  const fixSteps = (raw: unknown) => parseSteps(raw).map((s) => ({
     ...s,
     // Step 1 is always the safety step: something the user does.
     ...(s.n === 1 ? { kind: 'action' as const } : {}),
     partIds: s.partIds.map((id) => partRemap.get(id) ?? id).filter((id) => partIds.has(id)),
     fastenerIds: s.fastenerIds.map((id) => fastRemap.get(id) ?? id).filter((id) => fastenerIds.has(id)),
   }));
+  const choices = parseChoices(o.choices, fixSteps);
+  const choiceIds = new Set(choices.map((c) => c.id));
+  for (const p of parts) if (p.of && !choiceIds.has(p.of)) delete p.of;
+  // With choices, the steps are those of the best fit (the first); the cloud may leave the top-level steps empty.
+  const top = fixSteps(o.steps);
+  const steps = choices.length ? choices[0].steps : top;
   return {
     id: newId(),
     goal: goal.trim() || asStr(o.goal),
-    device: asStr(o.device) || 'Unknown device',
+    device: (choices.length ? choices[0].device : '') || asStr(o.device) || 'Unknown device',
     ...(asStr(o.summary) ? { summary: asStr(o.summary) } : {}),
     parts,
     fasteners,
@@ -215,9 +224,29 @@ export function parseSceneMap(text: string, goal: string): SceneMap {
     hazards: asStrArr(o.hazards),
     unsure: asStrArr(o.unsure),
     notes: parseNotes(o.notes),
+    ...(choices.length ? { choices, chosen: choices[0].id } : {}),
     version: 1,
     createdAt: Date.now(),
   };
+}
+
+export const MAX_CHOICES = 3;
+
+/** Several similar items, each with its own plan. One item alone is not a choice. Ids are c1, c2, ... in order. */
+export function parseChoices(raw: unknown, steps: (raw: unknown) => Step[] = parseSteps): Choice[] {
+  const out: Choice[] = [];
+  for (const r of asArr(raw)) {
+    if (!isRec(r)) continue;
+    const label = asStr(r.label);
+    const s = steps(r.steps);
+    if (!label || !s.length) continue;
+    const c: Choice = { id: `c${out.length + 1}`, label, tell: asStr(r.tell), aliases: asStrArr(r.aliases), device: asStr(r.device) || label, steps: s };
+    const notes = parseNotes(r.notes);
+    if (notes.length) c.notes = notes;
+    out.push(c);
+    if (out.length >= MAX_CHOICES) break;
+  }
+  return out.length >= 2 ? out : [];
 }
 
 const NO_ANSWER = "I couldn't tell from that picture. Can you show it again?";
@@ -236,6 +265,8 @@ export function parseSceneUpdate(text: string): SceneUpdate {
   };
   const notes = parseNotes(o.notes);
   if (notes.length) update.notes = notes;
+  const device = asStr(o.device);
+  if (device) update.device = device;
   const from = asInt(o.replaceStepsFrom);
   if (from !== undefined && from >= 1) update.replaceStepsFrom = from;
   const cur = asInt(o.currentStep);
@@ -275,4 +306,57 @@ export function parseFoundParts(text: string): Focus[] {
 export async function findParts(model: ModelLike, frame: Frame, opts: LookOptions = {}): Promise<Focus[]> {
   const text = await generate(model, imageThenText(frame, findPartsPrompt(MAX_PARTS)), opts);
   return parseFoundParts(text);
+}
+
+// ---------- locate (boxes for items we already know by name) ----------
+// Ported from origin/apratim: one big call that plans AND boxes mixes up small similar parts (the crown boxed on the
+// pusher). A second small call that only has to find named items boxes them far better (eval/box-eval on that branch).
+
+export interface LocateItem {
+  id: string;
+  name: string;
+  where?: string;
+}
+
+/** Names sent to the locate call: duplicate names get their "where" so the model can tell them apart. */
+export function locateNames(items: LocateItem[]): string[] {
+  const count = new Map<string, number>();
+  for (const i of items) count.set(i.name.toLowerCase(), (count.get(i.name.toLowerCase()) ?? 0) + 1);
+  return items.map((i) => ((count.get(i.name.toLowerCase()) ?? 0) > 1 && i.where ? `${i.name} (${i.where})` : i.name));
+}
+
+/** Maps the locate reply back to the items: by exact label first, then by number. One box per item. */
+export function parseLocate(text: string, items: LocateItem[], names = items.map((i) => i.name)): Focus[] {
+  let rows: unknown[] = [];
+  try {
+    rows = asArr(parseJsonObject(text).items);
+  } catch {
+    return [];
+  }
+  const byName = new Map(names.map((n, i) => [n.trim().toLowerCase(), i]));
+  const seen = new Set<string>();
+  const out: Focus[] = [];
+  for (const r of rows) {
+    if (!isRec(r)) continue;
+    const n = asInt(r.n);
+    const idx = byName.get(asStr(r.label).toLowerCase()) ?? (n && n >= 1 && n <= items.length ? n - 1 : undefined);
+    if (idx === undefined) continue;
+    const item = items[idx];
+    const f = toFocus(item.name, r.box_2d ?? r.box);
+    if (!f || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push({ ...f, id: item.id });
+  }
+  return out;
+}
+
+export const MAX_LOCATE = 20;
+
+/** One small cloud call that boxes the named items in this photo. Nothing is stored. */
+export async function locate(model: ModelLike, frame: Frame, items: LocateItem[], opts: LookOptions = {}): Promise<Focus[]> {
+  const list = items.slice(0, MAX_LOCATE);
+  if (!list.length) return [];
+  const names = locateNames(list);
+  const text = await generate(model, imageThenText(frame, locatePrompt(names)), opts);
+  return parseLocate(text, list, names);
 }

@@ -5,6 +5,7 @@ export const GUIDE_SCHEMA = {
     say: { type: 'string' },
     look_for: { type: 'string' },
     kind: { type: 'string', enum: ['action', 'location', 'inspection'] },
+    photo_hint: { type: 'string' },
   },
   required: ['action', 'say'],
 } as const;

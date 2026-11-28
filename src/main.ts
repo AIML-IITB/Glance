@@ -10,9 +10,9 @@ import { shouldLook } from './guide/shouldLook';
 import { chunkScene } from './rag/chunk';
 import { createEmbedder } from './rag/embedder';
 import { createRetriever } from './rag/retriever';
-import { findParts, firstLook, lookAgain } from './scene/look';
+import { findParts, firstLook, locate, lookAgain } from './scene/look';
 import { mergeUpdate } from './scene/merge';
-import { PARTS_SCHEMA, SCENE_MAP_SCHEMA, SCENE_UPDATE_SCHEMA } from './scene/schema';
+import { LOCATE_SCHEMA, PARTS_SCHEMA, SCENE_MAP_SCHEMA, SCENE_UPDATE_SCHEMA } from './scene/schema';
 import type { FirstLookFn, GuideFn, LookAgainFn } from './contracts';
 import { requestPhoto, sessionUpdated, startApp } from './ui/app';
 import { Bus, Frames, type Ctx } from './ui/ctx';
@@ -56,6 +56,7 @@ async function boot() {
   const sceneMapModel = asModel(fb.sceneModel(SCENE_MAP_SCHEMA));
   const sceneUpdateModel = asModel(fb.sceneModel(SCENE_UPDATE_SCHEMA));
   const partsModel = asModel(fb.sceneModel(PARTS_SCHEMA));
+  const locateModel = asModel(fb.sceneModel(LOCATE_SCHEMA));
   const nanoModel = fb.guideModel(GUIDE_SCHEMA as unknown as Record<string, unknown>);
   const guideModel = asModel(nanoModel);
   const cloudGuideModel = asModel(fb.cloudGuideModel(GUIDE_SCHEMA as unknown as Record<string, unknown>));
@@ -126,7 +127,7 @@ async function boot() {
 
   const maxLooks = Math.max(1, Math.min(12, fb.settings.maxLooks));
   const ctx: Ctx = {
-    root, speaker, listener, camera: device, frames, bus, maxLooks, initNano, prepareDevice, photoMarks: null,
+    root, speaker, listener, camera: device, frames, bus, maxLooks, initNano, prepareDevice,
     findParts: (frame) => findParts(partsModel, frame),
     newSession: () => createSession({
       camera,
@@ -140,6 +141,7 @@ async function boot() {
       sceneModel: sceneMapModel,
       guideModel,
       cloudGuideModel,
+      locate: (frame, items) => locate(locateModel, frame, items),
       speaker,
       settings: { lowScoreThreshold: fb.settings.lowScoreThreshold, maxLooks },
       onUpdate: sessionUpdated,

@@ -18,16 +18,18 @@ const STYLE = `Writing rules:
 - Use only English.`;
 
 export function firstLookPrompt(goal: string): string {
-  return `You are Glance, a careful hands-free repair guide. The picture shows a device the user wants to work on.
+  return `You are Glance, a careful hands-free guide for hands-on jobs: repairing, using, setting up, cleaning or maintaining a device or object. The picture shows what the user wants to work with.
 The user's goal: "${goal}"
+First identify the item from what you SEE, not from the user's words: read brand, model, printed labels and program names. If it is not what the goal assumes (for example the goal says washing machine but the panel shows drying programs such as Cotton Dry, Iron Dry, AutoDry, so it is a tumble dryer), say what it really is in "device", put the mix-up in "unsure", and make step 1 tell the user plainly what the item is and what it can and cannot do; plan for what the user can really do with it.
+If the picture shows SEVERAL similar items the user could be working with (for example two different extinguishers, two routers), fill "choices": one entry per item (at most 3), the best fit for the goal first. Each choice has its own label, how to tell it apart, aliases (other words a user might say, such as "carbon dioxide", "the black one", "the left one"), device, its OWN full steps for that item (different items are used differently) and 4 to 8 notes about that item only. Leave the top-level "steps" empty then. In "parts", list the parts of EVERY choice and set "of" to the choice id (c1 for the first choice, c2 for the second ...); a choice's steps must use its own parts' ids. If there is only one item, leave "choices" empty.
 
 Build a Scene Map as JSON:
 - goal: the user's goal.
 - device: what the device is, as specifically as you can see (type, size, state such as "bottom cover removed").
-- summary: the spoken opening, two or three short sentences. Say what you see, then the plan in brief and how many steps. Example: "This is a 14-inch laptop, seen from above. We'll power it down, open the bottom cover, swap the keyboard, then test it. That's eleven steps." Do not read out the steps themselves.
-- parts: list the distinct components you can actually see, aim for 6 to 12 (for example battery, SSD or empty M.2 slot, RAM modules or empty slots, Wi-Fi card, fan, heat pipe, CPU, ports, connectors, speakers), including the ones the goal needs. Give each an id p1, p2, ... a plain name, where it is in words, and what it does.
+- summary: the spoken opening, two or three short sentences. Say what you see, then the plan in brief and how many steps. With choices, say only what you see in one sentence (Glance itself asks which one the user is using). Example: "This is a 14-inch laptop, seen from above. We'll power it down, open the bottom cover, swap the keyboard, then test it. That's eleven steps." Do not read out the steps themselves.
+- parts: list the distinct components you can actually see, aim for 6 to 12 (for example battery, SSD or empty M.2 slot, RAM modules or empty slots, Wi-Fi card, fan, heat pipe, CPU, ports, connectors, speakers), including EVERY part, control or label a step tells the user to look at or touch (for a laptop: battery, SSD, RAM, ports; for an extinguisher: safety pin and seal, handle or lever, valve wheel, hose, nozzle or horn, pressure gauge, instruction label; for an appliance: dial, buttons, door, filter, water tank). Give each an id p1, p2, ... a plain name a beginner would recognise, where it is in words, and what it does. With choices, give each part a name that says whose it is when two items have the same part ("CO2 safety pin", "water extinguisher safety pin").
 - fasteners: every fastener you can see in THIS picture, including screws on or next to the parts above, clips, latches and cable connectors. Only list fasteners you can actually see; never add ones you only expect from knowing the model (for example do not list bottom cover screws if the cover is already off). For each: id f1, f2, ... type (for example Phillips #0 screw, Torx T5 screw, plastic clip, ribbon cable latch), size if you can tell (else empty), where, count of that kind, and partId of the part it holds if any.
-- steps: ordered steps to reach the goal, numbered from 1. Use 8 to 16 steps; more small steps are better than a few big ones. Each instruction is ONE short spoken sentence of at most 25 words, with ONE thing to do: split "remove the screws and lift the cover" into two steps. Each has partIds, fastenerIds (ids from above, may be empty), an optional warning, doneWhen (how the user can tell it is finished), and kind:
+- steps: ordered steps to reach the goal, numbered from 1. A step that names a part MUST list that part's id in partIds. Use 8 to 16 steps (6 to 12 for each choice); more small steps are better than a few big ones. Each instruction is ONE short spoken sentence of at most 25 words, with ONE thing to do: split "remove the screws and lift the cover" into two steps. Each has partIds, fastenerIds (ids from above, may be empty), an optional warning, doneWhen (how the user can tell it is finished), and kind:
   - inspection: the user looks at or checks something (find the screws, check a cable is seated, look for damage). Put one before any action that needs care.
   - action: the user does something by hand (unscrew, lift, unplug, connect).
   - testing: the user tries it out to confirm it works (power on, press each key, run water through). End the job with at least one testing step.
@@ -62,8 +64,13 @@ export function summarizeScene(scene: SceneMap, currentStep: number): string {
   const fasteners = scene.fasteners.map((f) => `${f.id} ${f.count}x ${f.type}${f.size ? ' ' + f.size : ''}`).join('; ') || 'none';
   const steps = scene.steps.map((s) => `${s.n}. ${s.instruction}`).join('\n') || 'none';
   const unsure = scene.unsure.length ? `\nStill unsure: ${scene.unsure.join('; ')}` : '';
+  const chosen = scene.choices?.find((c) => c.id === scene.chosen);
+  const others = (scene.choices ?? []).filter((c) => c !== chosen).map((c) => `${c.label} (${c.tell})`).join('; ');
+  const which = chosen
+    ? `\nThe picture shows several similar items. ${scene.chosenByUser ? 'The user said they are using' : 'The user has not said which one yet; the steps are for'}: ${chosen.label} (${chosen.tell}). Others: ${others}.`
+    : '';
   return `Goal: ${scene.goal}
-Device: ${scene.device}
+Device: ${scene.device}${which}
 Parts: ${parts}
 Fasteners: ${fasteners}
 Steps:
@@ -90,6 +97,7 @@ Reply as JSON:
 - addFasteners: new fasteners now visible, ids continuing from the f numbers above.
 - steps: only if the plan must change. With replaceStepsFrom set to a step number, these replace that step and all later ones. Without it, they are appended. Otherwise leave steps empty. Keep each instruction one short spoken sentence, and give each a kind (action, location or inspection).
 - currentStep: the step number the user seems to be on, if the picture shows it. Otherwise 0.
+- device: ONLY if this picture shows the item is not what we thought (read its labels and markings), or the user says they are using a different item than the steps are for: what the item really is. Then say so first in the answer and give the steps for that item from 1 (replaceStepsFrom 1). Otherwise leave it empty.
 - unsure: things still unclear.
 - notes: up to 8 more likely questions with short spoken answers that this picture lets you answer, for the on-device assistant (leave empty if none).
 - highlights: the user is shown this picture with your boxes on it. Box every part your answer is about or tells the user to touch or look at, 1 to 4 of them, each with a short label and its box as [ymin, xmin, ymax, xmax] scaled 0 to 1000. One tight box per part, around the part only. Leave highlights empty only if none of them is visible in this picture.
@@ -106,4 +114,12 @@ export function findPartsPrompt(max: number): string {
   return `Detect the main object in the image and its distinct parts a person might touch or ask about: controls, buttons, ports, panels, lids, labels, screws and other fasteners.
 Return JSON {"items": [{"label": <short name>, "box_2d": [ymin, xmin, ymax, xmax]}]}, with box_2d normalised to 0-1000.
 Give at most ${max} items, the most useful first, starting with the main object itself, labelled with what it is (for example "laptop" or "router"), never "main object". One tight box per item, around the item only. Use plain names a beginner would understand. Do not list things you cannot clearly see.`;
+}
+
+/** Locate: box items we already know by name (from origin/apratim). */
+export function locatePrompt(names: string[]): string {
+  return `Detect these items in the image:
+${names.map((n, i) => `${i + 1}. "${n}"`).join('\n')}
+Return JSON {"items": [{"n": <its number above>, "label": <the item name as given>, "box_2d": [ymin, xmin, ymax, xmax]}]}, with box_2d normalised to 0-1000.
+Give one tight box per item, around the item itself only. Look closely: similar small parts (buttons, screws, ports, pins) are easy to mix up, and two similar items may each have their own, so check each box is the item named. If an item is not visible, leave it out.`;
 }

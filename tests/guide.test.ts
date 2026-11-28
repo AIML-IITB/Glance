@@ -90,6 +90,7 @@ describe('shouldLook', () => {
     }
   });
   it('step_done', () => {
+    // shouldLook still flags it; the session takes done at the user's word and only offers a photo.
     expect(shouldLook({ ...base, reply: r('step_done'), question: 'all done' })).toEqual({ look: true, reason: 'step_done' });
   });
   it('weak retrieval alone does not look (Nano has the whole-job sheet)', () => {
@@ -203,13 +204,14 @@ describe('session', () => {
     expect(session.state.looks).toBe(2);
   });
 
-  it('step_done advances and looks', async () => {
+  it('step_done advances at the user\'s word, with no cloud call, and offers a photo to check', async () => {
     const { deps, session } = setup({ replies: [{ action: 'step_done', say: 'Great. Next, remove the panel.' }] });
     await session.start(S.goal);
     const t = await session.ask('I am done with this step');
     expect(session.state.currentStep).toBe(2);
-    expect(t?.look?.reason).toBe('step_done');
-    expect(deps.lookAgain).toHaveBeenCalledOnce();
+    expect(t?.look).toBeUndefined();
+    expect(deps.lookAgain).not.toHaveBeenCalled();
+    expect(t?.photoHint).toBeTruthy();
   });
 
   it('an off-topic question with a low score makes no cloud call', async () => {
@@ -222,18 +224,14 @@ describe('session', () => {
   });
 
   it('maxLooks caps new photos; re-sending the last photo does not use it up', async () => {
-    const { deps, said, session } = setup({ maxLooks: 1, replies: [
-      { action: 'need_look', say: 'Let me check.' },
-      { action: 'need_look', say: 'Let me check.' },
-    ] });
+    const { deps, said, session } = setup({ maxLooks: 1, replies: [{ action: 'need_look', say: 'Let me check.' }] });
     await session.start(S.goal); // the first photo uses the only new-photo slot
     // The last photo answers: allowed even at the cap, still counted as a cloud look.
     const t1 = await session.ask('is this right');
     expect(t1?.look).toMatchObject({ ok: true, reusedPhoto: true });
     expect(session.state.looks).toBe(2);
-    // The cloud needs a new photo: the cap blocks it.
-    (deps.lookAgain as any).mockResolvedValueOnce({ answer: '', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [], needNewPhoto: true, newPhotoOf: 'the connector' });
-    const t2 = await session.ask('is this right');
+    // A photo the user sends now is over the cap.
+    const t2 = await session.lookNow();
     expect(said.at(-1)).toContain("can't look again");
     expect(t2?.look?.ok).toBe(false);
     expect(deps.camera.capture).toHaveBeenCalledTimes(1);
@@ -333,27 +331,23 @@ describe('session', () => {
 });
 
 describe('photo requests', () => {
-  it('shows what to photograph while waiting, and a skipped photo is not announced as a failure', async () => {
+  it('offers a photo of what the cloud names, without waiting for it', async () => {
     const { deps, said, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.', look_for: 'the ports' }] });
     await session.start('replace the keyboard');
+    const captures = (deps.camera.capture as ReturnType<typeof vi.fn>).mock.calls.length;
     // The earlier photo can't answer, so the cloud names what a new one should show.
     (deps.lookAgain as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ answer: '', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [], needNewPhoto: true, newPhotoOf: 'the ports on the back' });
-    let skip!: (e: Error) => void;
-    let seen: string | undefined;
-    (deps.camera.capture as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
-      seen = session.state.photoOf;
-      return new Promise((_, reject) => { skip = reject; });
-    });
-    const asked = session.ask('which port?');
-    await vi.waitFor(() => expect(seen).toBe('the ports on the back'));
-    // Moving on is queued behind the photo; skipping releases it.
-    const moved = session.goTo(2);
-    skip(new Error(PHOTO_SKIPPED));
-    await asked;
-    await moved;
-    expect(session.state.photoOf).toBeUndefined();
-    expect(session.state.currentStep).toBe(2);
+    const t = await session.ask('is this the right cable?');
+    expect(t?.photoHint).toBe('the ports on the back');
+    expect(said.at(-1)).toContain('If you send a photo of the ports on the back, I can check.');
+    expect((deps.camera.capture as ReturnType<typeof vi.fn>).mock.calls.length).toBe(captures); // never waits on the camera
     expect(said.join(' ')).not.toContain("couldn't take a look");
+    // The user takes it up: the photo goes with that offer.
+    await session.lookNow({ lookFor: t!.photoHint!, question: t!.heard });
+    const ctx = (deps.lookAgain as ReturnType<typeof vi.fn>).mock.calls.at(-1)![2];
+    expect(ctx.reused).toBeUndefined();
+    expect(ctx.question).toBe('is this the right cable?');
+    expect(ctx.lookFor).toContain('the ports on the back');
   });
 });
 
@@ -393,16 +387,12 @@ describe('reusing the last photo', () => {
     expect(t?.look).toMatchObject({ ok: true, reusedPhoto: true });
     expect(said.at(-1)).toBe('The fan is top left.');
   });
-  it('asks for a new photo of what the cloud names when the earlier one is not enough', async () => {
-    const { deps, said, session } = setup({ replies: [{ action: 'step_done', say: 'Nice.' }] });
+  it('a manual photo with no offer carries the user\'s last question', async () => {
+    const { deps, session } = setup({ replies: [{ action: 'answer', say: 'It is a washing machine.' }] });
     await session.start('g');
-    (deps.lookAgain as ReturnType<typeof vi.fn>)
-      .mockResolvedValueOnce({ ...empty, answer: '', needNewPhoto: true, newPhotoOf: 'the open bottom cover' })
-      .mockResolvedValueOnce({ ...empty, answer: 'Yes, the cover is off.' });
-    const t = await session.ask('done');
-    expect(said).toContain('Can you take a photo of the open bottom cover?');
-    expect((deps.lookAgain as ReturnType<typeof vi.fn>).mock.calls.at(-1)![2].reused).toBeUndefined();
-    expect(t?.look).toMatchObject({ ok: true, reusedPhoto: false });
+    await session.ask('is this even a washing machine?');
+    await session.lookNow();
+    expect((deps.lookAgain as ReturnType<typeof vi.fn>).mock.calls.at(-1)![2].question).toBe('is this even a washing machine?');
   });
   it('a camera press always sends a new photo', async () => {
     const { deps, session } = setup();
@@ -416,15 +406,14 @@ describe('reusing the last photo', () => {
 describe('step changes from looks', () => {
   const empty = { addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [] };
   it('an earlier photo never moves the step; a new photo does, and the answer moves with it', async () => {
-    const { deps, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.', look_for: 'x' }, { action: 'need_look', say: 'Let me check.', look_for: 'y' }] });
+    const { deps, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.', look_for: 'x' }] });
     await session.start('g');
     (deps.lookAgain as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ...empty, answer: 'Old photo says step 3.', currentStep: 3 });
     const t1 = await session.ask('where am I?');
     expect(session.state.currentStep).toBe(1);
     expect(t1?.step).toBe(1);
-    // "and now?" is about the present: it goes straight to a new photo (needsFreshPhoto), no look at the old one.
     (deps.lookAgain as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ...empty, answer: 'You are on step 3.', currentStep: 3 });
-    const t2 = await session.ask('and now?');
+    const t2 = await session.lookNow();
     expect((deps.lookAgain as ReturnType<typeof vi.fn>).mock.calls.at(-1)![2].reused).toBeUndefined();
     expect(session.state.currentStep).toBe(3);
     expect(t2?.step).toBe(3);
@@ -514,15 +503,15 @@ describe('fresh photo for questions about how things are now', () => {
 });
 
 describe('session: when to reuse the last photo', () => {
-  it('a question about the present skips the old photo and asks for a new one', async () => {
+  it('a question about the present skips the old photo and offers a new one', async () => {
     const { deps, said, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.', look_for: 'the internet port with the cable in' }] });
     await session.start(S.goal);
     (deps.camera.capture as any).mockClear();
     const t = await session.ask('Is the cable plugged in now?');
-    expect(said).toContain('Can you take a photo of the internet port with the cable in?');
-    expect(deps.camera.capture).toHaveBeenCalledTimes(1);
-    expect((deps.lookAgain as any).mock.calls[0][2].reused).toBeUndefined(); // new photo, not the old one
-    expect(t?.look?.reusedPhoto).toBeFalsy();
+    expect(said.at(-1)).toContain('If you send a photo of the internet port with the cable in, I can check.');
+    expect(deps.camera.capture).not.toHaveBeenCalled();
+    expect(deps.lookAgain).not.toHaveBeenCalled(); // no wasted look at the old photo
+    expect(t?.photoHint).toBe('the internet port with the cable in');
   });
   it('a where/which question still uses the old photo', async () => {
     const { deps, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.', look_for: 'the reset button' }] });
