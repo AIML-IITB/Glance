@@ -192,6 +192,10 @@ svg { display: block; }
 .hero-step { display: flex; align-items: center; gap: 18px; width: 100%; }
 .kind-tile { flex: 0 0 auto; width: 96px; height: 96px; border-radius: 24px; background: rgba(255,122,26,.12); border: 2px solid var(--user); color: var(--user); display: inline-flex; align-items: center; justify-content: center; }
 .hero-step .t { font-size: 30px; line-height: 1.12; font-weight: 700; letter-spacing: -.01em; }
+/* Glance is reading this step aloud (the transcript doesn't repeat it): the card takes the speaker's colour. */
+.hero-step .t, .hero-step .kind-tile { transition: color 300ms, box-shadow 300ms; }
+.hero-step.reading .t { color: var(--tint); }
+.hero-step.reading .kind-tile { box-shadow: 0 0 0 2px rgba(var(--tint-rgb), .6), 0 0 28px rgba(var(--tint-rgb), .3); }
 .divider { height: 1px; margin: 18px 20px 0; background: rgba(255,255,255,.08); }
 .transcript {
   flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column-reverse; padding: 0 20px;

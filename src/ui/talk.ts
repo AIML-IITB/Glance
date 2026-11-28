@@ -9,6 +9,7 @@ import { $, el, leave, esc } from './dom';
 import { icon, KIND_ICON } from './icons';
 import { shotHtml } from './marks';
 import { declutter } from './labels';
+import { splitStepReading } from './step-text';
 
 interface Line { who: Who; text: string; kind?: StepKind; step: number }
 
@@ -140,7 +141,9 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     for (const t of st.turns) {
       if ((t.step ?? 1) !== step) continue;
       if (t.heard && t.heard !== '(manual look)' && t.look?.reason !== 'start') out.push({ who: 'user', text: t.heard, step });
-      if (t.said) out.push({ who: t.source === 'in_cloud' || t.look?.ok ? 'cloud' : 'device', text: t.said, kind: t.kind, step });
+      // The step card already shows this step: leave a trailing "Step N. <instruction>" out of the transcript.
+      const said = t.said ? splitStepReading(t.said, stepOf(step)?.instruction).rest : '';
+      if (said) out.push({ who: t.source === 'in_cloud' || t.look?.ok ? 'cloud' : 'device', text: said, kind: t.kind, step });
     }
     return out;
   }
@@ -161,15 +164,19 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
 
   function paintTranscript() {
     paintStatus();
+    $v('[data-el=who]').classList.remove('hidden');
     if (pending) {
       setWho('user');
       now.innerHTML = `<div class="now-line user"><p>${esc(pending)}</p></div>`;
       return;
     }
     const lines = linesFor(st.currentStep);
+    // While Glance reads the step itself, light up the step card instead of repeating the words below it.
+    const spoken = speakingText ? splitStepReading(speakingText, stepOf(st.currentStep)?.instruction) : { rest: '', stepAt: -1 };
+    hero.querySelector('.hero-step')?.classList.toggle('reading', !!speakingText && spoken.stepAt >= 0 && speakingAt >= spoken.stepAt);
     let current: Line | null;
     if (interim) current = { who: 'user', text: interim, step: st.currentStep };
-    else if (speakingText) current = { who: ctx.bus.aiWho, text: speakingText, step: st.currentStep, kind: lines.at(-1)?.kind };
+    else if (speakingText) current = spoken.rest ? { who: ctx.bus.aiWho, text: spoken.rest, step: st.currentStep, kind: lines.at(-1)?.kind } : null;
     else current = lines.at(-1) ?? null;
     const past = lines.filter((l) => !current || l.text !== current.text);
     if (current && !speakingText && !interim && past.length === lines.length) past.pop();
@@ -181,7 +188,14 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       now.innerHTML = `<div class="thinking fadein"><span class="s spinfast">${icon('think', 22, 2.2)}</span><span class="shimmer">${label}</span></div>`;
       return;
     }
-    if (!current) { now.innerHTML = ''; return; }
+    if (!current) {
+      // Nothing to show below the step card (for example Glance is only reading the step): no lone speaker tag,
+      // but keep the speaker's colour for the lit step card.
+      if (speakingText) setWho(ctx.bus.aiWho);
+      $v('[data-el=who]').classList.add('hidden');
+      now.innerHTML = '';
+      return;
+    }
     setWho(current.who);
     const words = current.text.split(/\s+/).filter(Boolean);
     const isUser = current.who === 'user';
