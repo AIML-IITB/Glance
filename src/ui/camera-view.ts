@@ -17,7 +17,7 @@ export interface CameraView {
 export function openCamera(ctx: Ctx, mode: CameraMode, onGoal?: (text: string, final: boolean) => void): CameraView {
   const view = el(`
 <section class="screen enter cam" aria-label="Camera">
-  <video playsinline muted></video>
+  <div class="cam-frame" data-el="frame"><video playsinline muted></video></div>
   <div class="shade-top"></div><div class="shade-bottom"></div>
   <p class="cam-error hidden" role="alert"></p>
   <div class="topbar">
@@ -27,6 +27,7 @@ export function openCamera(ctx: Ctx, mode: CameraMode, onGoal?: (text: string, f
     <button class="gbtn hidden" type="button" data-act="flash" aria-label="Flash" aria-pressed="false">${icon('flash', 20)}</button>
   </div>
   <div class="cam-subtitle hidden" data-el="sub"><span class="chip-user">${icon('user', 16, 2.4)}</span><p data-el="subtext"></p></div>
+  <div class="zoom-chips hidden" role="group" aria-label="Zoom" data-el="zoom"></div>
   <div class="cam-controls">
     <label class="gallery-btn" aria-label="Choose from gallery">${icon('gallery', 22)}<input type="file" accept="image/*" class="sr-only" data-el="file"></label>
     <button class="shutter" type="button" data-el="shutter" aria-label="Take a photo. Space works too.">
@@ -166,12 +167,74 @@ export function openCamera(ctx: Ctx, mode: CameraMode, onGoal?: (text: string, f
   function close() {
     if (!deferStop) stopListening();
     window.removeEventListener('keydown', onKey);
+    ro.disconnect();
     ctx.camera.stop();
     leave(view);
   }
 
+  // ---------- what you see is what is sent: the frame takes the stream's own shape ----------
+  const frameEl = $(view, '[data-el=frame]');
+  function fitFrame() {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return;
+    const r = view.getBoundingClientRect();
+    // Room between the top bar and the controls, so no part of the photo hides behind a button.
+    const top = 72, bottom = 196, side = 0;
+    const aw = r.width - side * 2, ah = Math.max(120, r.height - top - bottom);
+    const k = Math.min(aw / vw, ah / vh);
+    const w = vw * k, h = vh * k;
+    Object.assign(frameEl.style, { width: `${w}px`, height: `${h}px`, left: `${(r.width - w) / 2}px`, top: `${top + (ah - h) / 2}px` });
+  }
+  video.addEventListener('loadedmetadata', fitFrame);
+  video.addEventListener('resize', fitFrame);
+  const ro = new ResizeObserver(fitFrame);
+  ro.observe(view);
+
+  // ---------- zoom: chips and pinch ----------
+  const zoomEl = $(view, '[data-el=zoom]');
+  const fmt = (z: number) => `${Number.isInteger(Math.round(z * 10) / 10) ? Math.round(z) : (Math.round(z * 10) / 10).toFixed(1)}×`;
+  function paintZoom() {
+    const z = ctx.camera.zoom;
+    zoomEl.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+      const on = Math.abs(Number(b.dataset.z) - z) < 0.05;
+      b.setAttribute('aria-pressed', String(on));
+    });
+    const live = zoomEl.querySelector('[data-el=zlive]');
+    if (live) live.textContent = fmt(z);
+  }
+  function buildZoom() {
+    const { min, max } = ctx.camera.zoomRange();
+    const levels = [min < 1 ? min : null, 1, 2, 3].filter((z): z is number => z !== null && z >= min - 1e-6 && z <= max + 1e-6);
+    if (levels.length < 2) return;
+    zoomEl.innerHTML = levels.map((z) => `<button type="button" data-z="${z}" aria-pressed="false" aria-label="Zoom ${fmt(z)}">${fmt(z)}</button>`).join('')
+      + '<span class="zoom-live" data-el="zlive" aria-live="polite"></span>';
+    zoomEl.classList.remove('hidden');
+    paintZoom();
+  }
+  zoomEl.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-z]');
+    if (b) void ctx.camera.setZoom(Number(b.dataset.z)).then(paintZoom);
+  });
+  // Pinch on the picture: two fingers apart to zoom in, together to zoom out.
+  const pts = new Map<number, { x: number; y: number }>();
+  let pinchStart = 0, zoomStart = 1, pending = false;
+  const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  frameEl.addEventListener('pointerdown', (e) => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) { pinchStart = dist(); zoomStart = ctx.camera.zoom; } });
+  frameEl.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size !== 2 || !pinchStart || pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; void ctx.camera.setZoom(zoomStart * (dist() / pinchStart)).then(paintZoom); });
+  });
+  const lift = (e: PointerEvent) => { pts.delete(e.pointerId); if (pts.size < 2) pinchStart = 0; };
+  frameEl.addEventListener('pointerup', lift);
+  frameEl.addEventListener('pointercancel', lift);
+
   ctx.root.append(view);
   ctx.camera.start(video).then(() => {
+    fitFrame();
+    buildZoom();
     const caps = (track()?.getCapabilities?.() ?? {}) as { torch?: boolean };
     if (caps.torch) flashBtn.classList.remove('hidden');
     shutter.focus();

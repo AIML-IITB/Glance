@@ -1,5 +1,5 @@
 // Shared state and services for the UI screens.
-import type { Camera } from '../contracts';
+import type { ZoomCamera } from '../camera';
 import type { GlanceSession } from '../guide/session';
 import type { Focus, Frame } from '../types';
 import type { PausableListener } from '../voice/listener';
@@ -60,7 +60,7 @@ export interface Ctx {
   speaker: KokoroSpeaker;
   listener: PausableListener;
   /** The device camera (live preview + capture). */
-  camera: Camera;
+  camera: ZoomCamera;
   frames: Frames;
   bus: Bus;
   maxLooks: number;
