@@ -54,10 +54,18 @@ export function createKokoroSpeaker(): KokoroSpeaker {
   let epoch = 0;
   let queue: Promise<void> = Promise.resolve();
 
-  function play(samples: Float32Array, rate: number, text: string, base: number, sentence: string): Promise<void> {
+  // Ends the sentence that is playing or waiting for audio to start; cancel() calls it.
+  let endCurrent: (() => void) | null = null;
+
+  function play(samples: Float32Array, rate: number, text: string, base: number, sentence: string, mine: number): Promise<void> {
     audio ??= new AudioContext();
     const ctx = audio;
-    return ctx.resume().then(() => new Promise<void>((resolve) => {
+    // Audio can't start until the page has had a tap or key press. Waiting forever would hang this say() and
+    // everything queued behind it (the session's intro blocks its questions), so give up after a moment.
+    const started = Promise.race([ctx.resume(), new Promise<void>((r) => window.setTimeout(r, 1500))]);
+    return started.then(() => new Promise<void>((resolve) => {
+      if (mine !== epoch || ctx.state !== 'running') return resolve(); // cancelled meanwhile, or audio still locked
+      endCurrent = resolve;
       const buf = ctx.createBuffer(1, samples.length, rate);
       buf.getChannelData(0).set(samples);
       const src = ctx.createBufferSource();
@@ -65,6 +73,7 @@ export function createKokoroSpeaker(): KokoroSpeaker {
       src.connect(ctx.destination);
       src.onended = () => {
         if (source === src) source = null;
+        if (endCurrent === resolve) endCurrent = null;
         resolve();
       };
       source = src;
@@ -86,7 +95,7 @@ export function createKokoroSpeaker(): KokoroSpeaker {
         const out = await next;
         if (mine !== epoch) return;
         if (i + 1 < parts.length) next = tts.generate(parts[i + 1].text, { voice: VOICE, speed });
-        await play(out.audio, out.sampling_rate, text, parts[i].at, parts[i].text);
+        await play(out.audio, out.sampling_rate, text, parts[i].at, parts[i].text, mine);
         if (mine !== epoch) return;
       }
     } finally {
@@ -130,6 +139,8 @@ export function createKokoroSpeaker(): KokoroSpeaker {
       timers = [];
       source?.stop();
       source = null;
+      endCurrent?.();
+      endCurrent = null;
       set(false);
     },
   };
