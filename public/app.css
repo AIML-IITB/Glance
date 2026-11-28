@@ -335,3 +335,17 @@ svg { display: block; }
 /* On the talk screen the highlighted part is the point: labels go under the box, not over it. */
 .hero-shot .mark-label, .hero-shot .mark:first-child .mark-label { top: auto; bottom: -2px; transform: translateY(100%); border-radius: 0 8px 8px 8px; }
 .hero-shot .mark.right .mark-label { border-radius: 8px 0 8px 8px; }
+
+/* Start screen (src/ui/start.ts) */
+.start-mid { position: absolute; left: 20px; right: 20px; top: 48px; bottom: 150px; display: flex; flex-direction: column; justify-content: center; gap: 32px; }
+.start-brand { text-align: center; }
+.start-logo { width: 72px; height: 72px; margin: 0 auto 14px; border-radius: 22px; display: flex; align-items: center; justify-content: center; color: var(--bg); background: var(--user); box-shadow: 0 12px 40px rgba(255, 122, 26, .35); }
+.start-brand h1 { margin: 0; font-size: 52px; line-height: 1; font-weight: 700; letter-spacing: .5px; color: var(--text); }
+.start-brand p { margin: 10px 0 0; font-size: 18px; color: var(--muted); }
+.start-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.start-steps li { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 18px; font-size: 16px; line-height: 1.35; color: var(--muted); }
+.start-steps b { color: var(--text); font-weight: 700; }
+.start-ic { flex: 0 0 auto; width: 42px; height: 42px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; background: rgba(255,255,255,.06); }
+.start-actions { position: absolute; left: 16px; right: 16px; bottom: 28px; display: grid; gap: 12px; }
+.start-actions .primary { height: 60px; font-size: 19px; }
+.start-note { margin: 0; text-align: center; font-size: 13px; line-height: 1.4; color: var(--muted); }

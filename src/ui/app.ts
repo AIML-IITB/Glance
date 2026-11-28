@@ -5,6 +5,7 @@ import { openCamera, type CameraView } from './camera-view';
 import type { Ctx } from './ctx';
 import { showFinish, type FinishView } from './finish';
 import { showLoading, type LoadingView } from './loading';
+import { showStart } from './start';
 import { emitSessionUpdate, showTalk, type TalkView } from './talk';
 
 const current: { talk: TalkView | null } = { talk: null };
@@ -77,5 +78,6 @@ export function startApp(ctx: Ctx) {
     talk?.setHidden(false);
   }
 
-  capture();
+  // First launch shows the start screen; "start over" later goes straight to the camera (capture).
+  const start = showStart(ctx, () => { start.destroy(); capture(); });
 }
