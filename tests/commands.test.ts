@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { normalizeUtterance, parseCommand } from '../src/guide/commands';
-import { PHOTO_SKIPPED } from '../src/contracts';
 import { createSession, type SessionDeps } from '../src/guide/session';
 import { shouldLook } from '../src/guide/shouldLook';
 import type { SceneMap } from '../src/types';
@@ -103,22 +102,18 @@ describe('session voice commands', () => {
     expect(said.at(-1)).toMatch(/next, back, repeat/);
   });
 
-  // origin/apratim: "a command drops a pending photo offer" (session.pendingLook). On ui-talk-screen a photo request is
-  // the talk screen's Take photo / Skip card (camera.capture waits for the user); any new question or command skips it
-  // first (PHOTO_SKIPPED). Same intent: the command runs, and no cloud look is made.
-  it('a command after a skipped photo request moves on without a cloud look', async () => {
+  // origin/apratim: "a command drops a pending photo offer" (session.pendingLook). Here (from apratim-ui) a photo is
+  // only offered: Glance never waits on the camera, so a command right after an offer just runs, with no cloud look.
+  it('a command after a photo offer moves on without a cloud look', async () => {
     const { deps, session } = setup();
     (deps.guide as any).mockResolvedValueOnce({ reply: { action: 'need_look', say: 'Let me check.' }, source: 'on_device' });
     await session.start(S.goal);
-    let skip!: (e: Error) => void;
-    (deps.camera.capture as any).mockImplementationOnce(() => new Promise((_, rej) => { skip = rej; }));
-    const asked = session.ask('is it plugged in now'); // about the present: asks for a new photo straight away
-    await vi.waitFor(() => expect(session.state.photoOf).toBeTruthy());
-    skip(new Error(PHOTO_SKIPPED)); // what the talk screen does when the user speaks again
-    await asked;
+    const t = await session.ask('is it plugged in now'); // about the present: a new photo is offered, not waited for
+    expect(t?.photoHint).toBeTruthy();
     await session.ask('next');
     expect(session.state.photoOf).toBeUndefined();
     expect(session.state.currentStep).toBe(2);
     expect(deps.lookAgain).not.toHaveBeenCalled();
+    expect(deps.camera.capture).toHaveBeenCalledTimes(1); // the first look only
   });
 });

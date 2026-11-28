@@ -116,6 +116,24 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     const part = localFocus(ctx.photoMarks.marks, turn.heard, turn.said);
     if (part) { focusTurn = turn; localShot = { frame: ctx.photoMarks.frame, marks: [part] }; }
   }
+  // A photo Glance offered after the latest answer, until the user says "Not now" (from Apratim's apratim-ui branch).
+  // The latest turn decides, so "done" (filed under the step just finished) still shows its offer on the new step.
+  let hintSkipped = 0;
+  function hintTurn(): Turn | null {
+    const t = [...st.turns].reverse().find((x) => x.look?.reason !== 'start');
+    return t?.photoHint && t.at !== hintSkipped ? t : null;
+  }
+  function hintHtml(): { key: string; html: string } {
+    const t = hintTurn();
+    if (!t) return { key: '', html: '' };
+    return {
+      key: `${t.at}|${t.photoHint}`,
+      html: `<div class="photo-hint fadein" role="group" aria-label="A photo would help">
+        <span class="ic">${icon('camera', 18)}</span><span class="t">A photo would help: <b>${esc(t.photoHint!)}</b></span>
+        <button class="secondary" type="button" data-act="hint-skip">Not now</button>
+        <button class="primary" type="button" data-act="hint-photo">Take photo</button></div>`,
+    };
+  }
   /** The photo the cloud looked at last (the session's copy, else the last one taken). */
   const cloudFrame = (): Frame | null => session.lastPhoto?.frame ?? ctx.frames.last;
   /** Remembers the boxes found on the last photo (cloud highlights, plus the step parts the locate call boxed). */
@@ -168,7 +186,8 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     }
     const s = stepOf(n);
     const kind = s?.kind ?? 'action';
-    const key = `${n}|${s?.instruction}`;
+    const hint = hintHtml();
+    const key = `${n}|${s?.instruction}|${hint.key}`;
     if (hero.dataset.key === key) return;
     hero.dataset.key = key;
     if (!s) {
@@ -176,7 +195,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       hero.innerHTML = `<div class="hero-step fadein"><span class="kick label">First look</span><div class="t pending"><span class="shimmer">Planning the steps</span></div></div>`;
       return;
     }
-    hero.innerHTML = `<div class="hero-step fadein"><span class="kick label">${icon(KIND_ICON[kind], 16)}<b>${KIND_WORD[kind]}</b> · Step ${String(n).padStart(2, '0')} of ${String(total()).padStart(2, '0')}</span><div class="t">${esc(s?.instruction ?? '')}</div></div>`;
+    hero.innerHTML = `<div class="hero-step fadein"><span class="kick label">${icon(KIND_ICON[kind], 16)}<b>${KIND_WORD[kind]}</b> · Step ${String(n).padStart(2, '0')} of ${String(total()).padStart(2, '0')}</span><div class="t">${esc(s?.instruction ?? '')}</div></div>${hint.html}`;
   }
 
   // ---------- transcript for the current step ----------
@@ -401,7 +420,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     $v('[data-el=banner]').classList.toggle('hidden', !on);
     ctx.bus.aiWho = on ? 'cloud' : 'device';
   }
-  async function openCam() {
+  async function openCam(hint?: { lookFor: string; question: string }) {
     ctx.listener.pause();
     try {
       const f = await openCamera(ctx, 'again').result;
@@ -414,9 +433,9 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         setAsking(false);
         r(ctx.frames.take()!);
       } else {
-        // The user chose to show the cloud something.
+        // The user chose to show the cloud something (or took the photo Glance offered).
         setFocus(null);
-        const turn = await session.lookNow();
+        const turn = await session.lookNow(hint);
         setFocus(turn);
         paintAll();
       }
@@ -560,6 +579,13 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         break;
       }
       case 'skip-photo': cancelPhoto(); break;
+      case 'hint-skip': hintSkipped = hintTurn()?.at ?? 0; paintStep(); break;
+      case 'hint-photo': {
+        const t = hintTurn();
+        hintSkipped = t?.at ?? 0;
+        void openCam(t ? { lookFor: t.photoHint!, question: t.heard } : undefined);
+        break;
+      }
       case 'retry-q':
       case 'confirm-q': {
         const q = pending;

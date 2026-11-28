@@ -22,6 +22,8 @@ export function parseGuideReply(raw: string, question: string): GuideReply {
     if (o.action === 'need_look') reply.look_for = lf || question;
     else if (lf) reply.look_for = lf;
     if (KINDS.includes(o.kind)) reply.kind = o.kind;
+    const hint = typeof o.photo_hint === 'string' ? o.photo_hint.replace(/[*_#`]/g, '').trim() : '';
+    if (hint) reply.photo_hint = hint;
     return reply;
   } catch {
     return fallback;

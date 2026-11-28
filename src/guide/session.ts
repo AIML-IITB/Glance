@@ -70,7 +70,8 @@ export interface GlanceSession {
   /** Continues a saved session: no photo is taken; the saved notes are re-indexed on the device. */
   restore(saved: RestoredSession): Promise<void>;
   ask(text: string): Promise<Turn | null>;
-  lookNow(): Promise<Turn | null>;
+  /** The user's photo. With an offer's lookFor/question, the photo answers that offer. */
+  lookNow(opts?: { lookFor?: string; question?: string }): Promise<Turn | null>;
   nextStep(): Promise<void>;
   prevStep(): Promise<void>;
   /** Jump to a step (clamped to the scene's steps) and read it out. */
@@ -175,16 +176,12 @@ export function createSession(deps: SessionDeps): GlanceSession {
   }
 
   /**
-   * One look at the scene. Unless the user pressed the camera ('manual'), the last photo is tried first;
-   * a new one is asked for only when the cloud says that photo can't answer.
+   * One look at the scene with the last photo (or, for 'manual', the photo the user just took). When a new photo is
+   * needed it is only offered (hint): Glance never waits for one (from Apratim's apratim-ui branch).
    */
-  async function doLook(reason: LookReason, lookFor: string, question: string): Promise<{ look: NonNullable<Turn['look']>; answer?: string; highlights?: Focus[]; photo?: LastPhoto }> {
+  async function doLook(reason: LookReason, lookFor: string, question: string): Promise<{ look: NonNullable<Turn['look']>; answer?: string; highlights?: Focus[]; photo?: LastPhoto; hint?: string }> {
     if (!state.scene) return { look: { reason, ms: 0, ok: false } };
     const t0 = Date.now();
-    const outOfLooks = async () => {
-      await say("I can't look again this session, so I'll go by what I already know.");
-      return { look: { reason, ms: Date.now() - t0, ok: false } };
-    };
     const apply = async (update: SceneUpdate, reusedPhoto: boolean, photo: LastPhoto) => {
       state.scene = deps.mergeUpdate(state.scene!, update);
       // An earlier photo shows the past, so only a new one may move the current step.
@@ -195,20 +192,21 @@ export function createSession(deps: SessionDeps): GlanceSession {
       return { look: { reason, ms: Date.now() - t0, ok: true, reusedPhoto }, answer: update.answer, highlights: update.highlights, photo };
     };
     try {
-      // The old photo can't show what the user just did: a question about how things are now goes straight to a new
-      // photo (no wasted look at the old one, and no stale answer). A reported step_done still sends the old photo
-      // first, so the cloud can name exactly what to photograph ("the open bottom cover"); it reliably asks there.
-      const fresh = needsFreshPhoto(question);
-      if (lastPhoto && reason !== 'manual' && !fresh) {
+      if (reason !== 'manual') {
+        // The old photo can't show what the user just did: a question about how things are now is answered by a
+        // new photo, which Glance offers (no wasted look at the old one, and no stale answer).
+        if (!lastPhoto || needsFreshPhoto(question)) return { look: { reason, ms: 0, ok: false }, hint: lookFor };
         state.looks++;
         const photo = lastPhoto;
         const reused = { ageSec: (Date.now() - photo.at) / 1000, takenAtStep: photo.step };
         const update = await deps.lookAgain(deps.sceneModel, photo.frame, { scene: state.scene, currentStep: state.currentStep, lookFor, question, reused });
         if (!update.needNewPhoto) return await apply(update, true, photo);
-        lookFor = update.newPhotoOf || lookFor;
+        return { look: { reason, ms: Date.now() - t0, ok: false, reusedPhoto: true }, hint: update.newPhotoOf || lookFor };
       }
-      if (photosSent >= settings.maxLooks) return await outOfLooks();
-      if (reason !== 'manual') await say(photoRequest(lookFor, question));
+      if (photosSent >= settings.maxLooks) {
+        await say("I can't look again this session, so I'll go by what I already know.");
+        return { look: { reason, ms: Date.now() - t0, ok: false } };
+      }
       state.photoOf = lookFor;
       notify();
       const frame = await deps.camera.capture().finally(() => {
@@ -312,14 +310,21 @@ export function createSession(deps: SessionDeps): GlanceSession {
     }
     const turn: Turn = { at: t0, heard: q, said: reply.say, action: reply.action, source, chunkIds: hits.map((h) => h.chunk.id), ms: 0, step: state.currentStep, kind: reply.kind ?? stepOf(scene, state.currentStep)?.kind };
     const decision = deps.shouldLook({ reply, question: q, hits, lowScoreThreshold: settings.lowScoreThreshold });
+    let look = decision.look;
+    if (reply.action === 'step_done') {
+      // Done is taken at the user's word (no cloud call); a photo to check it is offered, not required.
+      look = false;
+      turn.photoHint = 'what you just finished';
+    }
+    if (!look && reply.photo_hint) turn.photoHint = reply.photo_hint;
     // A location question is answered by the highlighted photo, so the device's spoken directions are skipped.
-    if (decision.reason === 'location') turn.said = '';
+    if (look && decision.reason === 'location') turn.said = '';
     state.turns.push(turn);
     notify();
     if (turn.said) await say(reply.say);
 
     if (reply.action === 'step_done') state.currentStep = clampStep(state.currentStep + 1);
-    if (decision.look) {
+    if (look) {
       const r = await doLook(decision.reason ?? 'model_asked', reply.look_for ?? q, q);
       turn.look = r.look;
       // If the look moved the job to another step, the answer belongs with it (that is where it is shown).
@@ -330,6 +335,14 @@ export function createSession(deps: SessionDeps): GlanceSession {
         turn.said = `${turn.said} ${r.answer}`.trim();
         notify();
         await say(r.answer);
+      } else if (r.hint) {
+        // Glance offers a photo; the user can answer it or carry on.
+        turn.photoHint = r.hint;
+        const offer = photoOffer(r.hint, q, !!r.look.reusedPhoto);
+        const back = decision.reason === 'location' && reply.say ? `${reply.say} ` : '';
+        turn.said = `${turn.said} ${back}${offer}`.trim();
+        notify();
+        await say(`${back}${offer}`);
       } else if (!turn.said) {
         // No photo answer (look failed or skipped): fall back to the device's spoken directions.
         turn.said = reply.say;
@@ -343,17 +356,20 @@ export function createSession(deps: SessionDeps): GlanceSession {
     return turn;
   }
 
-  async function runLookNow(): Promise<Turn | null> {
+  async function runLookNow(opts: { lookFor?: string; question?: string } = {}): Promise<Turn | null> {
     if (!state.scene) return null;
     const t0 = Date.now();
-    // The photo goes with the user's last question if they just asked one (from Apratim's live run: "is this even a
-    // washing machine?", then a photo), so the cloud checks what they actually wanted to know.
+    // An offered photo goes with the offer's question. Otherwise the photo goes with the user's last question if they
+    // just asked one (from Apratim's live run: "is this even a washing machine?", then a photo), so the cloud checks
+    // what they actually wanted to know.
     const last = [...state.turns].reverse().find((t) => t.heard && !t.heard.startsWith('(') && t.look?.reason !== 'start');
     const recentQ = last && last.source !== 'rules' && Date.now() - last.at < 3 * 60_000 ? last.heard : '';
-    const q = recentQ || 'Look at what is in front of the camera now.';
-    const lookFor = recentQ
-      ? `${recentQ} (also check what the user is showing now and whether the current step is done)`
-      : 'what the user is doing now and whether the current step is done';
+    const q = opts.question || recentQ || 'Look at what is in front of the camera now.';
+    const lookFor = opts.lookFor
+      ? `${opts.lookFor} (and whether the current step is done)`
+      : recentQ
+        ? `${recentQ} (also check what the user is showing now and whether the current step is done)`
+        : 'what the user is doing now and whether the current step is done';
     const r = await doLook('manual', lookFor, q);
     const said = r.answer ?? '';
     const turn: Turn = { at: t0, heard: '(manual look)', said, action: 'need_look', source: 'rules', chunkIds: [], look: r.look, ms: Date.now() - t0, step: state.currentStep, kind: 'inspection', highlights: r.highlights };
@@ -424,7 +440,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
     start: (g, opts) => serial(() => start(g, opts?.speak ?? true)),
     restore: (saved) => serial(() => restore(saved)),
     ask: (t) => serial(() => runAsk(t)),
-    lookNow: () => serial(runLookNow),
+    lookNow: (opts) => serial(() => runLookNow(opts)),
     nextStep: () => serial(() => moveStep(1)),
     prevStep: () => serial(() => moveStep(-1)),
     goTo: (n) => serial(() => goTo(n)),
@@ -445,6 +461,17 @@ export function introLine(scene: SceneMap, first: Step | null): string {
   const hazard = scene.hazards[0] ? `Be careful: ${sentence(scene.hazards[0].charAt(0).toLowerCase() + scene.hazards[0].slice(1))}` : '';
   const next = first ? `Step one. ${sentence(first.instruction)}` : 'Tell me what you would like to do first.';
   return [opening, hazard, next].filter(Boolean).join(' ');
+}
+
+/** What Glance says when a photo would help: an offer, never a demand. */
+export function photoOffer(lookFor: string, question: string, triedOld: boolean): string {
+  const clean = (t: string) => t.trim().replace(/[.?!]+$/, '');
+  const what = clean(lookFor);
+  const lead = triedOld ? "I can't tell that from the earlier photo." : 'That needs a fresh photo.';
+  if (!what || what.toLowerCase() === clean(question).toLowerCase()) return `${lead} If you send one, I'll check.`;
+  return /^(whether|if|which|what|how|where|when|why|who)\b/i.test(what)
+    ? `${lead} If you send a photo, I can check ${what}.`
+    : `${lead} If you send a photo of ${what}, I can check.`;
 }
 
 /** What Glance says when it needs a photo: "of" a thing, or "so I can check" a question ("whether the cable is in"). */

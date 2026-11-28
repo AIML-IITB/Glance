@@ -150,6 +150,8 @@ export interface GuideReply {
   look_for?: string;
   /** What kind of answer this is (shown as an icon). */
   kind?: StepKind;
+  /** A photo of this thing would make the answer surer; Glance offers it, never requires it. */
+  photo_hint?: string;
 }
 
 /** Why code decided to take a new frame. */
@@ -175,6 +177,8 @@ export interface Turn {
   kind?: StepKind;
   /** Parts the cloud boxed on the frame it looked at, if any. */
   highlights?: Focus[];
+  /** A photo Glance offered after this turn (what to photograph). The user may take it or carry on. */
+  photoHint?: string;
 }
 
 export interface Session {
