@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Glance launcher icon: the app's camera icon (src/ui/icons.ts), dark on the brand orange.
+     Adaptive icons are 108dp with a 66dp safe zone; the 24-unit icon is scaled 2.4x and centred (24 x 2.4 = 57.6). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="2.4" android:scaleY="2.4" android:translateX="25.2" android:translateY="25.2">
+        <path android:strokeColor="#0C0D0E" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:fillColor="#00000000"
+            android:pathData="M3,8a2,2 0,0 1,2,-2h2l2,-2h6l2,2h2a2,2 0,0 1,2,2v10a2,2 0,0 1,-2,2H5a2,2 0,0 1,-2,-2z" />
+        <path android:strokeColor="#0C0D0E" android:strokeWidth="2" android:fillColor="#00000000"
+            android:pathData="M8,13a4,4 0,1 0,8,0a4,4 0,1 0,-8,0" />
+    </group>
+</vector>

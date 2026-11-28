@@ -62,6 +62,24 @@ npm run dev        # http://localhost:5173 (rebuilds on change; restart after ed
 
 In dev builds, `glanceSay('text')` in the browser console speaks a line with the Kokoro voice.
 
+## Android app
+
+The same web app runs as an Android app through [Capacitor](https://capacitorjs.com) (`android/`). What differs inside the app:
+
+- **Speech in:** Android's WebView has no Web Speech API, so the app uses Android's own speech recogniser (`src/voice/native-listener.ts`, `@capacitor-community/speech-recognition`).
+- **Speech out:** Android's own text-to-speech, on the device (`src/voice/native-speaker.ts`, `@capacitor-community/text-to-speech`). Kokoro runs on the phone's CPU in the WebView and took about 10 s to say a 2-second sentence on the test emulator, so the web app keeps Kokoro and the Android app does not use it.
+- **Guide answers come from the cloud** and are labelled **Cloud**: Android WebViews don't offer Gemini Nano. On-device answers on Android would need a native Gemini Nano bridge (ML Kit GenAI) on supported phones.
+- Camera, photo boxes, highlights, search on the device and everything else are the same code as the web app.
+
+Build a debug APK (needs JDK 21 and the Android SDK with platform 36; set `JAVA_HOME` and `ANDROID_HOME`):
+
+```
+npm run android:debug     # web build + cap sync + gradle; APK at android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+**The debug APK contains the App Check debug token** (it is a dev build). Use it only for testing and the demo; never share it publicly or attach it to Devpost. A release build needs App Check with Play Integrity, which is not set up yet.
+
 ## Code map
 
 | Path | What it does |
@@ -72,8 +90,9 @@ In dev builds, `glanceSay('text')` in the browser console speaks a line with the
 | `src/guide/session.ts` | The loop: start, ask, look (photo reuse), step moves, cloud mode |
 | `src/guide/guide.ts`, `prompt.ts`, `shouldLook.ts` | The on-device guide (Nano), its job sheet, and when to look |
 | `src/rag/` | Chunking the Scene Map, embeddings, BM25, retrieval |
-| `src/voice/` | Speech in (`listener.ts`), Kokoro voice (`kokoro.ts`), word timing (`timing.ts`) |
-| `src/ui/` | Screens: `camera-view`, `loading`, `talk`, `finish`; `marks.ts` draws boxes on photos |
+| `src/voice/` | Speech in (`listener.ts`; Android: `native-listener.ts`), Kokoro voice (`kokoro.ts`; Android: `native-speaker.ts`), word timing (`timing.ts`) |
+| `src/ui/` | Screens: `start`, `camera-view`, `loading`, `talk`, `finish`; `marks.ts` draws boxes on photos, `labels.ts` keeps their labels apart |
+| `android/` | The Android app (Capacitor) |
 | `public/` | `index.html`, `app.css` (industrial palette, glass panels) |
 | `tests/` | Unit tests |
 | `eval/` | Model evals (skipped by default) |

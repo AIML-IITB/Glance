@@ -3,6 +3,7 @@
 // cancel() stops everything, onSpeaking/onWord drive the UI (bars, karaoke subtitles).
 import { KokoroTTS } from 'kokoro-js';
 import type { EventSpeaker } from './speaker';
+import { webGpuUsable } from '../gpu';
 import { splitSentences, wordTimes } from './timing';
 
 const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX';
@@ -29,8 +30,16 @@ export function createKokoroSpeaker(): KokoroSpeaker {
   let speed = 1;
   let model: Promise<KokoroTTS> | null = null;
   const load = () => {
-    const gpu = !!(navigator as unknown as { gpu?: unknown }).gpu;
-    model ??= KokoroTTS.from_pretrained(MODEL, { dtype: gpu ? 'fp32' : 'q8', device: gpu ? 'webgpu' : 'wasm' });
+    model ??= (async () => {
+      const wasm = () => KokoroTTS.from_pretrained(MODEL, { dtype: 'q8', device: 'wasm' });
+      if (!(await webGpuUsable())) return wasm();
+      try {
+        return await KokoroTTS.from_pretrained(MODEL, { dtype: 'fp32', device: 'webgpu' });
+      } catch (e) {
+        console.warn('Glance: Kokoro on WebGPU failed, using WASM', e);
+        return wasm();
+      }
+    })();
     return model;
   };
 

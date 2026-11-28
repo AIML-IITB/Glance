@@ -1,4 +1,5 @@
 // Glance entry: Firebase, models and devices, then the UI.
+import { Capacitor } from '@capacitor/core';
 import { createCamera } from './camera';
 import type { Camera, Embedder, ModelLike, Retriever } from './contracts';
 import { initFirebase } from './firebase';
@@ -16,7 +17,11 @@ import type { FirstLookFn, GuideFn, LookAgainFn } from './contracts';
 import { requestPhoto, sessionUpdated, startApp } from './ui/app';
 import { Bus, Frames, type Ctx } from './ui/ctx';
 import { esc } from './ui/dom';
+import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 import { createListener } from './voice/listener';
+import { createNativeListener, type SpeechPlugin } from './voice/native-listener';
+import { TextToSpeech } from '@capacitor-community/text-to-speech';
+import { createNativeSpeaker, type TtsPlugin } from './voice/native-speaker';
 import { createKokoroSpeaker } from './voice/kokoro';
 
 const root = document.getElementById('app')!;
@@ -31,12 +36,18 @@ async function boot() {
   const bus = new Bus();
   const frames = new Frames();
   const device = createCamera();
-  const speaker = createKokoroSpeaker();
+  // Android app: Android's own text-to-speech (instant, on device). Kokoro is too slow on a phone's CPU.
+  const speaker = Capacitor.isNativePlatform()
+    ? createNativeSpeaker(TextToSpeech as unknown as TtsPlugin)
+    : createKokoroSpeaker();
   // The voice model (~80 MB, cached after the first visit) loads while the user takes the first photo.
   speaker.load().catch((e) => console.error('Glance: Kokoro voice failed to load', e));
   // Dev only: try the voice from the console, e.g. glanceSay('Step one. Unplug the kettle.')
   if (__DEV__) (window as unknown as { glanceSay: (t: string) => Promise<void> }).glanceSay = (t) => speaker.say(t);
-  const listener = createListener();
+  // Android's WebView has no Web Speech API: inside the Android app, use Android's speech recogniser instead.
+  const listener = Capacitor.isNativePlatform()
+    ? createNativeListener(SpeechRecognition as unknown as SpeechPlugin)
+    : createListener();
 
   // Models. Each look gets the model with its own JSON schema.
   // Our parts ({ text } / { inlineData }) have no `type` field; the SDK adds it at runtime (assignPartType),

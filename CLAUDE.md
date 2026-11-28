@@ -32,7 +32,7 @@ Glance is a hands-free repair guide for the Firebase #BuildHybridAI hackathon (d
   - Also: `ask`, `lookNow`, `goTo(n)` (serial), `setCloudMode`.
 - `src/scene/*`: first look and look-again, with schema and prompts. Steps have `kind` (action/location/inspection); updates can have a `focus` box (0..1000).
 - `src/main.ts`: wiring. The tracked wrappers set `bus.setPhase('look'|'search'|'guide'|'idle')` and `bus.aiWho`; the UI uses these for the thinking shimmer and tint.
-- `src/ui/app.ts`: flow is camera (first) → loading → talk → finish.
+- `src/ui/app.ts`: flow is start (first launch only) → camera → loading → talk → finish. "Start over" skips the start screen.
 - `src/ui/camera-view.ts`: full-screen camera; photos only (tap or Space), no video.
   - Mode `again` (opened from talk) has a ✕ and a camera button that return to talk.
 - `src/ui/loading.ts`: the photo (top ~3/4) with parts boxed, a five-stage horizontal progress bar, and the goal prompt. Progress reaches 80 without a goal; once a goal is sent it runs to 100 and moves on; the first look carries on in the background.
@@ -60,6 +60,15 @@ Glance is a hands-free repair guide for the Firebase #BuildHybridAI hackathon (d
   - Fonts: Barlow and Barlow Condensed. Glass panels.
   - `.screen` has `isolation: isolate`, so the newest screen always covers older ones. Without it the talk dock showed through the camera.
 - Design reference: the Claude Design canvas, page "Mobile v2".
+
+## Android app (Capacitor, `android/`)
+- `npm run android:debug` builds the web app (dev build, so the debug token is in it), syncs it into `android/` and builds `app-debug.apk`. The copied web files (`android/app/src/main/assets/public`) are git-ignored; never commit them. Never share the debug APK publicly.
+- Needs JDK 21 (`brew install openjdk@21`) and the Android SDK with platform 36; set `JAVA_HOME` and `ANDROID_HOME`.
+- Inside the app (`Capacitor.isNativePlatform()` in `src/main.ts`): speech in is Android's recogniser (`src/voice/native-listener.ts`), speech out is Android's TTS (`src/voice/native-speaker.ts`, Kokoro was ~10 s per short sentence on the phone CPU). Guide answers fall back to the cloud (no Nano in WebViews).
+- WebViews expose `navigator.gpu` without an adapter: `src/gpu.ts` (`webGpuUsable`) checks for a real adapter before Kokoro or the embedder pick WebGPU.
+- Debugging: debug builds allow Chrome DevTools on the WebView (`chrome://inspect`, or `adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>`).
+- System bars: `plugins.SystemBars.style = DARK` in `capacitor.config.json` (light icons); the theme sets the dark window background.
+- Launcher icon: `res/drawable/glance_launcher_foreground.xml` (vector) on `#FF7A1A`.
 
 ## Gotchas
 - The dev server copies `public/` to `dist/` and now watches it. A server started before that fix serves stale CSS; restart `npm run dev`.
