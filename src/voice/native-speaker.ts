@@ -25,6 +25,10 @@ export function createNativeSpeaker(tts: TtsPlugin): KokoroSpeaker {
   let epoch = 0;
   let queue: Promise<void> = Promise.resolve();
   let current = ''; // text being spoken, for word events
+  // Ends the text being spoken. The Android plugin's stop() clears its pending requests without ever settling
+  // their speak() promises, so cancel() must end the wait itself; otherwise say() never resolves, and the
+  // session queue (which awaits the opening line) stops every later question from reaching the model.
+  let interrupt: (() => void) | null = null;
   let subscribed: Promise<unknown> | null = null;
   const subscribe = () => {
     subscribed ??= tts.addListener('onRangeStart', (i) => {
@@ -38,12 +42,16 @@ export function createNativeSpeaker(tts: TtsPlugin): KokoroSpeaker {
     await subscribe();
     current = text;
     set(true);
+    let end!: () => void;
+    const stopped = new Promise<void>((r) => (end = r));
+    interrupt = end;
     try {
       // QueueStrategy.Flush (0): this text replaces anything the engine was still saying.
-      await tts.speak({ text, lang: 'en-US', rate: speed, queueStrategy: 0 });
+      await Promise.race([tts.speak({ text, lang: 'en-US', rate: speed, queueStrategy: 0 }), stopped]);
     } catch {
       /* stopped or the engine failed: either way this text is over */
     } finally {
+      if (interrupt === end) interrupt = null;
       if (mine === epoch) {
         current = '';
         set(false);
@@ -74,6 +82,8 @@ export function createNativeSpeaker(tts: TtsPlugin): KokoroSpeaker {
     cancel() {
       epoch++;
       current = '';
+      interrupt?.();
+      interrupt = null;
       void tts.stop().catch(() => undefined);
       set(false);
     },

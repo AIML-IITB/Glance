@@ -45,6 +45,26 @@ describe('native speaker (Android text-to-speech)', () => {
     expect(s.speaking).toBe(false);
   });
 
+  it('cancel ends say() even when the engine never settles a stopped speak() (real Android plugin)', async () => {
+    // @capacitor-community/text-to-speech: stop() clears its requests and never resolves or rejects their speak().
+    const tts: TtsPlugin & Record<string, any> = {
+      speak: vi.fn(() => new Promise<void>(() => {})),
+      stop: vi.fn(async () => {}),
+      addListener: vi.fn(async () => ({ remove: async () => {} })),
+    };
+    const s = createNativeSpeaker(tts);
+    const intro = s.say('This is a laptop. Step one. Shut it down.');
+    await flush(); await flush();
+    s.cancel();
+    const settled = await Promise.race([intro.then(() => 'resolved'), new Promise((r) => setTimeout(() => r('hung'), 50))]);
+    expect(settled).toBe('resolved');
+    expect(s.speaking).toBe(false);
+    // The queue is not stuck: the next line is spoken.
+    void s.say('Here is your answer.');
+    await flush(); await flush();
+    expect(tts.speak).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'Here is your answer.' }));
+  });
+
   it('uses the speed setting as the speech rate', async () => {
     const f = fakeTts();
     const s = createNativeSpeaker(f.tts);
