@@ -7,6 +7,7 @@ import type { Focus, Frame } from '../types';
 import type { Ctx } from './ctx';
 import { $, el, leave } from './dom';
 import { marksHtml, shotHtml } from './marks';
+import { declutter } from './labels';
 import { icon, type IconName } from './icons';
 
 const STAGES: { label: string; icon: IconName; at: number }[] = [
@@ -75,6 +76,7 @@ export function showLoading(ctx: Ctx, session: GlanceSession, frame: Frame, onRe
   function drawParts(parts: Focus[]) {
     finding.classList.add('hidden');
     marks.innerHTML = marksHtml(parts);
+    declutter(marks);
   }
 
   function target(): number {

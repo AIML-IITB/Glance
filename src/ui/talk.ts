@@ -8,6 +8,7 @@ import { TINT, type Ctx, type Phase, type Who } from './ctx';
 import { $, el, leave, esc } from './dom';
 import { icon, KIND_ICON } from './icons';
 import { shotHtml } from './marks';
+import { declutter } from './labels';
 
 interface Line { who: Who; text: string; kind?: StepKind; step: number }
 
@@ -117,6 +118,8 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       if (hero.dataset.key === key) return;
       hero.dataset.key = key;
       hero.innerHTML = `<div class="shot-area hero-shot fadein">${shotHtml(ctx.frames.last, `The photo the cloud looked at, with ${marks.map((m) => m.label).join(', ')} highlighted`, marks)}</div>`;
+      const layer = hero.querySelector<HTMLElement>('[data-el=marks]');
+      if (layer) declutter(layer, { preferBelow: true });
       return;
     }
     const s = stepOf(n);

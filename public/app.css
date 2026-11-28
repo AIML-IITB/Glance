@@ -141,9 +141,12 @@ svg { display: block; }
 .shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .marks { position: absolute; inset: 0; }
 .mark { position: absolute; border: 2px solid var(--cloud); border-radius: 8px; background: rgba(255,210,31,.08); box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
-.mark-label { position: absolute; left: -2px; top: -2px; transform: translateY(-100%); max-width: 180px; overflow: hidden; text-overflow: ellipsis; padding: 2px 8px; border-radius: 8px 8px 8px 0; background: var(--cloud); color: var(--bg); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.mark-label { position: absolute; z-index: 1; left: -2px; top: -2px; transform: translateY(-100%); max-width: 180px; overflow: hidden; text-overflow: ellipsis; padding: 2px 8px; border-radius: 8px 8px 8px 0; background: var(--cloud); color: var(--bg); font-size: 12px; font-weight: 700; white-space: nowrap; }
 .mark:first-child .mark-label { transform: none; border-radius: 6px 0 8px 0; }
 .mark.right .mark-label { left: auto; right: -2px; border-radius: 8px 8px 0 8px; }
+/* No free spot for the label (src/ui/labels.ts): hide it, show it on hover or tap, on top of the others. */
+.mark.label-hidden .mark-label { display: none; }
+.mark.label-hidden:hover .mark-label, .mark.label-hidden:active .mark-label { display: block; z-index: 2; }
 .finding { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px; color: var(--cloud); font-size: 14px; font-weight: 600; }
 .stages { flex: 0 0 auto; display: flex; align-items: flex-start; width: calc(100% - 24px); }
 .stage { display: flex; align-items: flex-start; flex: 1 1 0; }

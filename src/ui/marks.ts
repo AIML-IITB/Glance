@@ -7,7 +7,7 @@ import { esc, frameUrl } from './dom';
 export function marksHtml(marks: Focus[]): string {
   return marks.map((p, i) => {
     const [y0, x0, y1, x1] = p.box;
-    return `<div class="mark fadein${x1 > 750 ? ' right' : ''}" style="top:${y0 / 10}%;left:${x0 / 10}%;height:${(y1 - y0) / 10}%;width:${(x1 - x0) / 10}%;animation-delay:${i * 60}ms">
+    return `<div class="mark fadein${x1 > 750 ? ' right' : ''}" title="${esc(p.label)}" style="top:${y0 / 10}%;left:${x0 / 10}%;height:${(y1 - y0) / 10}%;width:${(x1 - x0) / 10}%;animation-delay:${i * 60}ms">
       <span class="mark-label">${esc(p.label)}</span></div>`;
   }).join('');
 }
