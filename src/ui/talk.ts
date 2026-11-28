@@ -2,7 +2,7 @@
 // Voice back-and-forth by default; text via the pull tab; the camera only when needed.
 import { PHOTO_SKIPPED } from '../contracts';
 import type { GlanceSession } from '../guide/session';
-import type { Frame, Step, StepKind, Turn } from '../types';
+import type { Focus, Frame, Step, StepKind, Turn } from '../types';
 import { openCamera } from './camera-view';
 import { TINT, type Ctx, type Phase, type Who } from './ctx';
 import { $, el, leave, esc } from './dom';
@@ -10,6 +10,7 @@ import { icon, KIND_ICON, KIND_WORD } from './icons';
 import { shotHtml } from './marks';
 import { declutter } from './labels';
 import { splitStepReading } from './step-text';
+import { localFocus, rememberMarks } from './local-focus';
 
 interface Line { who: Who; text: string; kind?: StepKind; step: number }
 
@@ -96,6 +97,22 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
 
   // ---------- step pill + hero ----------
   let focusTurn: Turn | null = null;
+  // Set when focusTurn is an on-device answer: the photo its part was found on, and that one part.
+  let localShot: { frame: Frame; marks: Focus[] } | null = null;
+  /** After an answer: the cloud's highlights, or the part an on-device answer is about (no cloud call). */
+  function setFocus(turn: Turn | null) {
+    focusTurn = null;
+    localShot = null;
+    if (!turn) return;
+    if (turn.highlights?.length && turn.look?.ok) {
+      focusTurn = turn;
+      if (ctx.frames.last) ctx.photoMarks = rememberMarks(ctx.photoMarks, ctx.frames.last, turn.highlights);
+      return;
+    }
+    if (turn.look || !turn.said || turn.source === 'rules' || !ctx.photoMarks) return;
+    const part = localFocus(ctx.photoMarks.marks, turn.heard, turn.said);
+    if (part) { focusTurn = turn; localShot = { frame: ctx.photoMarks.frame, marks: [part] }; }
+  }
   function paintStep() {
     const n = st.currentStep;
     reached = Math.max(reached, n);
@@ -115,13 +132,19 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         <button class="primary" type="button" data-act="camera">${icon('camera', 18)}Take photo</button></div></div>`;
       return;
     }
-    if (focusTurn?.highlights && focusTurn.step === n && ctx.frames.last) {
-      // The cloud's answer came with its photo highlighted: show it whole, with every box.
-      const marks = focusTurn.highlights;
-      const key = `marks|${focusTurn.at}`;
+    const shot = focusTurn && focusTurn.step === n
+      ? (localShot ?? (focusTurn.highlights && ctx.frames.last ? { frame: ctx.frames.last, marks: focusTurn.highlights } : null))
+      : null;
+    if (shot) {
+      // The answer is about a part: show the photo whole with it boxed. Cloud highlights are blue pencil; a part
+      // picked on this device (no cloud call) is marked in ink.
+      const marks = shot.marks;
+      const local = !!localShot;
+      const key = `marks|${focusTurn!.at}|${local}`;
       if (hero.dataset.key === key) return;
       hero.dataset.key = key;
-      hero.innerHTML = `<div class="shot-area hero-shot fadein">${shotHtml(ctx.frames.last, `The photo the cloud looked at, with ${marks.map((m) => m.label).join(', ')} highlighted`, marks)}</div>`;
+      const alt = `${local ? 'Your photo' : 'The photo the cloud looked at'}, with ${marks.map((m) => m.label).join(', ')} highlighted`;
+      hero.innerHTML = `<div class="shot-area hero-shot${local ? ' local' : ''} fadein">${shotHtml(shot.frame, alt, marks)}</div>`;
       const layer = hero.querySelector<HTMLElement>('[data-el=marks]');
       if (layer) declutter(layer, { preferBelow: true });
       return;
@@ -322,12 +345,12 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     if (!q) return;
     ctx.speaker.cancel();
     if (asking) cancelPhoto();
-    focusTurn = null;
+    setFocus(null);
     interim = q;
     paintTranscript();
     interim = '';
     const turn = await session.ask(q);
-    if (turn?.highlights && turn.look?.ok) focusTurn = turn;
+    setFocus(turn);
     paintAll();
   }
 
@@ -369,9 +392,9 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         r(ctx.frames.take()!);
       } else {
         // The user chose to show the cloud something.
-        focusTurn = null;
+        setFocus(null);
         const turn = await session.lookNow();
-        if (turn?.highlights && turn.look?.ok) focusTurn = turn;
+        setFocus(turn);
         paintAll();
       }
     } catch {
@@ -566,7 +589,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     if (asking) cancelPhoto();
     // Stop talking about the old step right away, so the new one isn't queued behind it.
     ctx.speaker.cancel();
-    focusTurn = null;
+    setFocus(null);
     ctx.bus.aiWho = 'device';
     reached = Math.max(reached, n);
     const p = session.goTo(n);

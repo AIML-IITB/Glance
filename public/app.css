@@ -337,6 +337,9 @@ svg { display: block; }
 .hero-step .t.pending { border-left-color: var(--rule); }
 .hero-shot { height: 260px; }
 .hero-shot .mark-label { top: auto; bottom: 0; transform: translateY(calc(100% + 3px)); }
+/* A part picked on this device after an on-device answer (no cloud call): marked in ink, not blue pencil. */
+.hero-shot.local .mark { color: var(--paper-veil); }
+.hero-shot.local .mark-label { background: var(--ink); color: var(--paper); }
 .divider { height: 1px; margin: var(--s5) var(--s5) 0; background: var(--line); }
 
 .transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column-reverse; padding: 0 var(--s5);

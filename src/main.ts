@@ -126,7 +126,7 @@ async function boot() {
 
   const maxLooks = Math.max(1, Math.min(12, fb.settings.maxLooks));
   const ctx: Ctx = {
-    root, speaker, listener, camera: device, frames, bus, maxLooks, initNano, prepareDevice,
+    root, speaker, listener, camera: device, frames, bus, maxLooks, initNano, prepareDevice, photoMarks: null,
     findParts: (frame) => findParts(partsModel, frame),
     newSession: () => createSession({
       camera,
