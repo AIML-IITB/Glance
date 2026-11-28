@@ -1,10 +1,12 @@
-// First look: progress dial + five stages, and the goal by voice or text.
-// Up to 80% is work that needs no goal (frame, on-device models). With no goal at 80%, it turns orange.
+// First look: the photo with its parts boxed, a five-stage progress bar, and the goal by voice or text.
+// Up to 80% is work that needs no goal (frame, on-device models). With no goal at 80%, the prompt lights up.
 // Once the goal is in, it runs to 100 and moves on; the cloud's first look carries on in the
 // background and the talk screen shows it thinking.
 import type { GlanceSession } from '../guide/session';
+import type { Focus, Frame } from '../types';
 import type { Ctx } from './ctx';
 import { $, el, leave } from './dom';
+import { marksHtml, shotHtml } from './marks';
 import { icon, type IconName } from './icons';
 
 const STAGES: { label: string; icon: IconName; at: number }[] = [
@@ -14,7 +16,6 @@ const STAGES: { label: string; icon: IconName; at: number }[] = [
   { label: 'Steps', icon: 'steps', at: 94 },
   { label: 'Solution', icon: 'flag', at: 100 },
 ];
-const RING = 615.8;
 
 export interface LoadingView {
   el: HTMLElement;
@@ -23,47 +24,35 @@ export interface LoadingView {
   destroy(): void;
 }
 
-export function showLoading(ctx: Ctx, session: GlanceSession, onReady: () => void): LoadingView {
-  const ticks = Array.from({ length: 60 }, (_, k) => {
-    const a = -Math.PI / 2 + (k * 2 * Math.PI) / 60;
-    const r2 = k % 5 ? 118 : 112;
-    return `<line x1="${150 + 128 * Math.cos(a)}" y1="${150 + 128 * Math.sin(a)}" x2="${150 + r2 * Math.cos(a)}" y2="${150 + r2 * Math.sin(a)}" stroke="#2B2E33" stroke-width="${k % 5 ? 2 : 3}" stroke-linecap="round"></line>`;
-  }).join('');
+export function showLoading(ctx: Ctx, session: GlanceSession, frame: Frame, onReady: () => void): LoadingView {
   const dots = Array.from({ length: ctx.maxLooks }, () => '<span></span>').join('');
   const stages = STAGES.map((s) => `
     <div class="stage"><div class="stage-node"><span class="c">${icon(s.icon, 20, 2.2)}</span><span class="l">${s.label}</span></div><span class="stage-line"></span></div>`).join('');
 
   const view = el(`
-<section class="screen enter" aria-label="First look">
+<section class="screen enter load" aria-label="First look">
   <div class="bg"></div>
   <div class="looks"><span class="glass pill" role="img" aria-label="Cloud looks used">${icon('cloud', 18, 2.2)}<span class="dots">${dots}</span></span></div>
-  <div class="load-mid">
-    <div class="dial">
-      <svg width="300" height="300" viewBox="0 0 300 300" aria-hidden="true">${ticks}
-        <circle cx="150" cy="150" r="98" fill="none" stroke="#1A1C1F" stroke-width="14"></circle>
-        <circle class="ring" cx="150" cy="150" r="98" fill="none" stroke="#FFD21F" stroke-width="14" stroke-linecap="round" stroke-dasharray="${RING}" stroke-dashoffset="${RING}" transform="rotate(-90 150 150)"></circle>
-      </svg>
-      <svg class="spin" width="300" height="300" viewBox="0 0 300 300" aria-hidden="true"><circle cx="150" cy="150" r="80" fill="none" stroke="rgba(255,210,31,0.35)" stroke-width="2" stroke-dasharray="4 10"></circle></svg>
-      <div class="pct cond" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span data-el="pct">0</span><small>%</small></div>
+  <div class="load-col">
+    <div class="shot-area">
+      ${shotHtml(frame, 'Your photo', [], `<span class="finding glass" data-el="finding"><span class="spinfast">${icon('think', 16, 2.2)}</span><span class="shimmer">Finding parts</span></span>`)}
     </div>
-    <div class="stages">${stages}</div>
+    <div class="stages" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">${stages}</div>
+    <label class="goal-bar">
+      <span class="sr-only">What are we fixing?</span>
+      <input type="text" placeholder="What are we fixing?" enterkeyhint="send" autocomplete="off">
+      <button class="mic-toggle" type="button" aria-pressed="false" aria-label="Microphone off. Tap to say the goal.">${icon('mic', 22)}</button>
+    </label>
   </div>
-  <label class="goal-bar">
-    <span class="sr-only">What are we fixing?</span>
-    <input type="text" placeholder="What are we fixing?" enterkeyhint="send" autocomplete="off">
-    <span class="mic-wrap"><span class="halo hidden"></span><button class="mic-btn" type="button" aria-label="Hold to say the goal">${icon('mic', 24, 2.2)}</button></span>
-  </label>
 </section>`);
 
-  const ring = $<SVGCircleElement>(view, '.ring');
-  const pctEl = $(view, '[data-el=pct]');
-  const pctBox = $(view, '.pct');
+  const stagesEl = $(view, '.stages');
   const stageEls = [...view.querySelectorAll<HTMLElement>('.stage')];
   const bar = $(view, '.goal-bar');
   const input = $<HTMLInputElement>(view, 'input');
-  const micBtn = $<HTMLButtonElement>(view, '.mic-btn');
-  const halo = $(view, '.halo');
-  const micIcon = micBtn.innerHTML;
+  const micBtn = $<HTMLButtonElement>(view, '.mic-toggle');
+  const marks = $(view, '[data-el=marks]');
+  const finding = $(view, '[data-el=finding]');
 
   let pct = 0;
   let frameDone = true;
@@ -78,6 +67,16 @@ export function showLoading(ctx: Ctx, session: GlanceSession, onReady: () => voi
 
   ctx.prepareDevice().finally(() => { deviceDone = true; maybeStart(); });
 
+  // Box the parts while the user says what the job is.
+  ctx.findParts(frame).then(drawParts).catch((e) => {
+    console.warn('Glance: finding parts failed', e);
+    finding.classList.add('hidden');
+  });
+  function drawParts(parts: Focus[]) {
+    finding.classList.add('hidden');
+    marks.innerHTML = marksHtml(parts);
+  }
+
   function target(): number {
     if (goalSent) return 100;
     let t = frameDone ? 40 : 0;
@@ -89,10 +88,7 @@ export function showLoading(ctx: Ctx, session: GlanceSession, onReady: () => voi
   const tick = window.setInterval(() => {
     const t = target();
     pct = pct < t ? Math.min(t, pct + Math.max(0.6, (t - pct) * 0.18)) : pct;
-    const shown = Math.floor(pct);
-    pctEl.textContent = String(shown);
-    pctBox.setAttribute('aria-valuenow', String(shown));
-    ring.style.strokeDashoffset = (RING * (1 - pct / 100)).toFixed(1);
+    stagesEl.setAttribute('aria-valuenow', String(Math.floor(pct)));
     stageEls.forEach((s, i) => {
       const at = STAGES[i].at;
       const prev = i ? STAGES[i - 1].at : 0;
@@ -102,9 +98,6 @@ export function showLoading(ctx: Ctx, session: GlanceSession, onReady: () => voi
     const waiting = pct >= 80 && !goalSent && !goal.trim() && !listening;
     bar.classList.toggle('lit', waiting);
     bar.classList.toggle('nudge', waiting);
-    halo.classList.toggle('hidden', !waiting);
-    ring.style.stroke = waiting ? '#FF7A1A' : '#FFD21F';
-    pctBox.style.color = waiting ? '#FF7A1A' : '';
     paintDots();
     if (goalSent && pct >= 100) {
       window.clearInterval(tick);
@@ -119,8 +112,6 @@ export function showLoading(ctx: Ctx, session: GlanceSession, onReady: () => voi
     goalSent = true;
     input.blur();
     bar.classList.add('sent');
-    bar.classList.remove('listening');
-    micBtn.innerHTML = icon('check', 24, 3);
     maybeStart();
   }
 
@@ -131,46 +122,47 @@ export function showLoading(ctx: Ctx, session: GlanceSession, onReady: () => voi
     session.start(goal).catch((e) => console.warn('Glance:', e));
   }
 
-  input.addEventListener('input', () => { goal = input.value; if (goalSent) { goalSent = false; bar.classList.remove('sent'); micBtn.innerHTML = micIcon; } });
+  input.addEventListener('input', () => { goal = input.value; if (goalSent) { goalSent = false; bar.classList.remove('sent'); } });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
 
-  // Hold the mic to speak the goal; the words are typed into the box as they are recognised.
+  // Tap the mic to start speaking the goal, tap again to stop and send it.
+  // The words are typed into the box as they are recognised.
   let heard = '';
-  let releaseTimer = 0;
-  const micDown = (e: Event) => {
-    e.preventDefault();
-    if (listening || !ctx.listener.supported) return;
+  let stopTimer = 0;
+  function setMic(on: boolean) {
+    listening = on;
+    micBtn.classList.toggle('on', on);
+    micBtn.setAttribute('aria-pressed', String(on));
+    micBtn.setAttribute('aria-label', on ? 'Microphone on. Tap to stop and send.' : 'Microphone off. Tap to say the goal.');
+    bar.classList.toggle('listening', on);
+  }
+  function micOn() {
     ctx.initNano();
-    listening = true;
     heard = '';
-    window.clearTimeout(releaseTimer);
-    bar.classList.add('listening');
+    window.clearTimeout(stopTimer);
     bar.classList.remove('sent');
     goalSent = false;
-    micBtn.innerHTML = micIcon;
+    setMic(true);
     ctx.listener.start({
       onInterim: (t) => { input.value = `${heard} ${t}`.trim(); goal = input.value; },
       onFinal: (t) => { heard = `${heard} ${t}`.trim(); input.value = heard; goal = heard; if (!listening) send(); },
     });
-  };
-  const micUp = () => {
-    if (!listening) return;
-    listening = false;
-    bar.classList.remove('listening');
+  }
+  function micOff() {
+    setMic(false);
     ctx.listener.stop();
-    // The final words can arrive just after release; send what we have if they don't.
-    releaseTimer = window.setTimeout(send, 900);
-  };
-  micBtn.addEventListener('pointerdown', (e) => { micBtn.setPointerCapture(e.pointerId); micDown(e); });
-  micBtn.addEventListener('pointerup', micUp);
-  micBtn.addEventListener('pointercancel', micUp);
-  micBtn.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) micDown(e); });
-  micBtn.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') micUp(); });
+    // The final words can arrive just after the tap; send what we have if they don't.
+    stopTimer = window.setTimeout(send, 900);
+  }
+  micBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (listening) micOff(); else micOn();
+  });
   if (!ctx.listener.supported) micBtn.disabled = true;
 
   function destroy() {
     window.clearInterval(tick);
-    window.clearTimeout(releaseTimer);
+    window.clearTimeout(stopTimer);
     if (listening) ctx.listener.stop();
     leave(view);
   }

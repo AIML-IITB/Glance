@@ -1,6 +1,6 @@
 // Pure merge of a SceneUpdate into a SceneMap.
 import type { MergeUpdateFn } from '../contracts';
-import type { Fastener, Part, Step } from '../types';
+import type { Fastener, Part, SceneMap, Step } from '../types';
 
 function uniqueId(prefix: string, wanted: string, used: Set<string>): string {
   if (wanted && !used.has(wanted)) return wanted;
@@ -58,6 +58,20 @@ export const mergeUpdate: MergeUpdateFn = (scene, update) => {
     fasteners,
     steps,
     unsure: [...new Set([...scene.unsure, ...(update.unsure ?? [])])],
+    ...mergeNotes(scene.notes, update.notes),
     version: scene.version + 1,
   };
 };
+
+export const MAX_KEPT_NOTES = 40;
+
+/** Newer answers replace older ones for the same question; the newest notes are kept, up to a cap. */
+function mergeNotes(old: SceneMap['notes'], add: SceneMap['notes']): { notes?: SceneMap['notes'] } {
+  if (!old?.length && !add?.length) return {};
+  const byQ = new Map((old ?? []).map((n) => [n.q.toLowerCase(), n]));
+  for (const n of add ?? []) {
+    byQ.delete(n.q.toLowerCase());
+    byQ.set(n.q.toLowerCase(), n);
+  }
+  return { notes: [...byQ.values()].slice(-MAX_KEPT_NOTES) };
+}

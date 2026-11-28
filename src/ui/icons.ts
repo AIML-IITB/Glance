@@ -18,6 +18,7 @@ export const ICONS = {
   "hazard": "<path d=\"M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z\"></path><path d=\"M12 9v4M12 17h.01\"></path>",
   "hold": "<circle cx=\"12\" cy=\"12\" r=\"8\"></circle><path d=\"M12 8v4l2.5 2\"></path>",
   "inspect": "<circle cx=\"11\" cy=\"11\" r=\"7\"></circle><path d=\"m20 20-3.5-3.5\"></path><path d=\"M7.5 11s1.3-2.5 3.5-2.5 3.5 2.5 3.5 2.5-1.3 2.5-3.5 2.5S7.5 11 7.5 11z\"></path>",
+  "test": "<circle cx=\"12\" cy=\"12\" r=\"9\"></circle><path d=\"m8 12.5 2.8 2.8L16.5 9.5\"></path>",
   "jump": "<path d=\"M9 14 4 9l5-5\"></path><path d=\"M4 9h11a5 5 0 0 1 0 10h-3\"></path>",
   "keyboard": "<rect x=\"2\" y=\"6\" width=\"20\" height=\"13\" rx=\"2\"></rect><path d=\"M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 15h10\"></path>",
   "location": "<path d=\"M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z\"></path><circle cx=\"12\" cy=\"10\" r=\"2.5\"></circle>",
@@ -50,4 +51,4 @@ export function icon(name: IconName, size = 20, strokeWidth = 2, label?: string)
 }
 
 /** One icon per step kind. */
-export const KIND_ICON = { action: 'action', location: 'location', inspection: 'inspect' } as const;
+export const KIND_ICON = { action: 'action', location: 'location', inspection: 'inspect', testing: 'test' } as const;

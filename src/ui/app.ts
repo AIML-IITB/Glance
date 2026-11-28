@@ -51,7 +51,7 @@ export function startApp(ctx: Ctx) {
     cam.result.then((frame) => {
       cam = null;
       ctx.frames.give(frame);
-      loading = showLoading(ctx, session, toTalk);
+      loading = showLoading(ctx, session, frame, toTalk);
       if (saidGoal) loading.setGoal(saidGoal, saidFinal);
     }).catch(() => undefined);
   }

@@ -2,7 +2,9 @@
 import type {
   Camera, ChunkSceneFn, FirstLookFn, GuideFn, LookAgainFn, MergeUpdateFn, ModelLike, Retriever, ShouldLookFn, Speaker,
 } from '../contracts';
-import type { Focus, GuideReply, Hit, LookReason, SceneMap, Session, Step, Turn } from '../types';
+import { PHOTO_SKIPPED } from '../contracts';
+import { buildSheet } from './prompt';
+import type { Focus, Frame, GuideReply, Hit, LookReason, SceneMap, SceneUpdate, Session, Step, Turn } from '../types';
 
 export interface SessionDeps {
   camera: Camera;
@@ -77,24 +79,52 @@ export function createSession(deps: SessionDeps): GlanceSession {
     await deps.retriever.index(deps.chunkScene(state.scene));
   }
 
-  /** One look at the current scene. Returns the spoken answer or null on failure/limit (already spoken). */
-  async function doLook(reason: LookReason, lookFor: string, question: string): Promise<{ look: NonNullable<Turn['look']>; answer?: string; focus?: Focus }> {
+  // The last photo the cloud saw, kept in memory only, so a later question can reuse it.
+  let lastPhoto: { frame: Frame; at: number; step: number } | null = null;
+  const keepPhoto = (frame: Frame) => { lastPhoto = { frame, at: Date.now(), step: state.currentStep }; };
+
+  /**
+   * One look at the scene. Unless the user pressed the camera ('manual'), the last photo is tried first;
+   * a new one is asked for only when the cloud says that photo can't answer.
+   */
+  async function doLook(reason: LookReason, lookFor: string, question: string): Promise<{ look: NonNullable<Turn['look']>; answer?: string; highlights?: Focus[] }> {
     if (!state.scene) return { look: { reason, ms: 0, ok: false } };
-    if (state.looks >= settings.maxLooks) {
-      await say("I can't look again this session, so I'll go by what I already know.");
-      return { look: { reason, ms: 0, ok: false } };
-    }
     const t0 = Date.now();
+    const outOfLooks = async () => {
+      await say("I can't look again this session, so I'll go by what I already know.");
+      return { look: { reason, ms: Date.now() - t0, ok: false } };
+    };
+    const apply = async (update: SceneUpdate, reusedPhoto: boolean) => {
+      state.scene = deps.mergeUpdate(state.scene!, update);
+      // An earlier photo shows the past, so only a new one may move the current step.
+      if (update.currentStep && !reusedPhoto) state.currentStep = clampStep(update.currentStep);
+      await reindex();
+      return { look: { reason, ms: Date.now() - t0, ok: true, reusedPhoto }, answer: update.answer, highlights: update.highlights };
+    };
     try {
-      const frame = await deps.camera.capture();
+      if (lastPhoto && reason !== 'manual') {
+        if (state.looks >= settings.maxLooks) return await outOfLooks();
+        state.looks++;
+        const reused = { ageSec: (Date.now() - lastPhoto.at) / 1000, takenAtStep: lastPhoto.step };
+        const update = await deps.lookAgain(deps.sceneModel, lastPhoto.frame, { scene: state.scene, currentStep: state.currentStep, lookFor, question, reused });
+        if (!update.needNewPhoto) return await apply(update, true);
+        lookFor = update.newPhotoOf || lookFor;
+      }
+      if (state.looks >= settings.maxLooks) return await outOfLooks();
+      if (reason !== 'manual') await say(lookFor !== question ? `Can you take a photo of ${lookFor}?` : 'Can you take a photo so I can check?');
+      state.photoOf = lookFor;
+      notify();
+      const frame = await deps.camera.capture().finally(() => {
+        state.photoOf = undefined;
+        notify();
+      });
+      keepPhoto(frame);
       state.looks++;
       const update = await deps.lookAgain(deps.sceneModel, frame, { scene: state.scene, currentStep: state.currentStep, lookFor, question });
-      state.scene = deps.mergeUpdate(state.scene, update);
-      if (update.currentStep) state.currentStep = clampStep(update.currentStep);
-      await reindex();
-      return { look: { reason, ms: Date.now() - t0, ok: true }, answer: update.answer, focus: update.focus };
+      return await apply(update, false);
     } catch (e) {
-      await say("Sorry, I couldn't take a look just now. Let's carry on with what I know.");
+      // A skipped photo is the user's choice (they moved on); only a real failure is announced.
+      if ((e as Error)?.message !== PHOTO_SKIPPED) await say("Sorry, I couldn't take a look just now. Let's carry on with what I know.");
       return { look: { reason, ms: Date.now() - t0, ok: false } };
     }
   }
@@ -104,6 +134,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
     const t0 = Date.now();
     try {
       const frame = await deps.camera.capture();
+      keepPhoto(frame);
       state.looks++;
       state.scene = await deps.firstLook(deps.sceneModel, frame, g);
       state.currentStep = 1;
@@ -117,8 +148,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
     }
     const scene = state.scene!;
     const first = stepOf(scene, 1);
-    const hazard = scene.hazards[0] ? ` First, ${scene.hazards[0]}` : '';
-    const said = `This looks like ${scene.device}.${hazard} ${first ? `Step one. ${first.instruction}` : 'Tell me what you would like to do first.'}`.replace(/\s+/g, ' ').trim();
+    const said = introLine(scene, first);
     state.turns.push({ at: Date.now(), heard: g, said, action: 'answer', source: 'rules', chunkIds: [], look: { reason: 'start', ms: Date.now() - t0, ok: true }, ms: Date.now() - t0, step: 1, kind: first?.kind });
     notify();
     if (speak) await say(said);
@@ -148,6 +178,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
         device: scene.device,
         goal: goal || scene.goal,
         recent,
+        sheet: buildSheet(scene),
       }));
     } catch (e) {
       // The guide model failed (Nano crash, network). Same fallback as an unparseable reply: let the cloud look.
@@ -156,20 +187,29 @@ export function createSession(deps: SessionDeps): GlanceSession {
       source = 'rules';
     }
     const turn: Turn = { at: t0, heard: q, said: reply.say, action: reply.action, source, chunkIds: hits.map((h) => h.chunk.id), ms: 0, step: state.currentStep, kind: reply.kind ?? stepOf(scene, state.currentStep)?.kind };
+    const decision = deps.shouldLook({ reply, question: q, hits, lowScoreThreshold: settings.lowScoreThreshold });
+    // A location question is answered by the highlighted photo, so the device's spoken directions are skipped.
+    if (decision.reason === 'location') turn.said = '';
     state.turns.push(turn);
     notify();
-    await say(reply.say);
+    if (turn.said) await say(reply.say);
 
-    const decision = deps.shouldLook({ reply, question: q, hits, lowScoreThreshold: settings.lowScoreThreshold });
     if (reply.action === 'step_done') state.currentStep = clampStep(state.currentStep + 1);
     if (decision.look) {
       const r = await doLook(decision.reason ?? 'model_asked', reply.look_for ?? q, q);
       turn.look = r.look;
-      if (r.focus) turn.focus = r.focus;
+      // If the look moved the job to another step, the answer belongs with it (that is where it is shown).
+      turn.step = state.currentStep;
+      if (r.highlights) turn.highlights = r.highlights;
       if (r.answer) {
         turn.said = `${turn.said} ${r.answer}`.trim();
         notify();
         await say(r.answer);
+      } else if (!turn.said) {
+        // No photo answer (look failed or skipped): fall back to the device's spoken directions.
+        turn.said = reply.say;
+        notify();
+        await say(reply.say);
       }
     }
     turn.ms = Date.now() - t0;
@@ -183,7 +223,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
     const q = 'Look at what is in front of the camera now.';
     const r = await doLook('manual', 'what the user is doing now and whether the current step is done', q);
     const said = r.answer ?? '';
-    const turn: Turn = { at: t0, heard: '(manual look)', said, action: 'need_look', source: 'rules', chunkIds: [], look: r.look, ms: Date.now() - t0, step: state.currentStep, kind: 'inspection', focus: r.focus };
+    const turn: Turn = { at: t0, heard: '(manual look)', said, action: 'need_look', source: 'rules', chunkIds: [], look: r.look, ms: Date.now() - t0, step: state.currentStep, kind: 'inspection', highlights: r.highlights };
     state.turns.push(turn);
     notify();
     if (r.answer) await say(r.answer);
@@ -215,4 +255,18 @@ export function createSession(deps: SessionDeps): GlanceSession {
     setCloudMode: (on) => { cloudMode = on; notify(); },
     get cloudMode() { return cloudMode; },
   };
+}
+
+/** Ends a phrase with a full stop unless it already ends a sentence. */
+const sentence = (t: string) => {
+  const s = t.trim();
+  return !s || /[.!?]$/.test(s) ? s : `${s}.`;
+};
+
+/** The spoken opening: the cloud's summary (or what it sees), the main hazard, then step one. */
+export function introLine(scene: SceneMap, first: Step | null): string {
+  const opening = sentence(scene.summary ?? `This looks like ${scene.device}`);
+  const hazard = scene.hazards[0] ? `Be careful: ${sentence(scene.hazards[0].charAt(0).toLowerCase() + scene.hazards[0].slice(1))}` : '';
+  const next = first ? `Step one. ${sentence(first.instruction)}` : 'Tell me what you would like to do first.';
+  return [opening, hazard, next].filter(Boolean).join(' ');
 }

@@ -45,9 +45,9 @@ export function showFinish(ctx: Ctx, session: GlanceSession, onNotYet: (text?: s
   }
   function notYet() {
     msg.innerHTML = `<h1 class="fadein" style="font-size:30px;color:#4FD1E8">OK. What's left?</h1>`;
-    actions.innerHTML = `<form class="goal-bar lit" style="position:static;flex:1" data-el="form"><span class="sr-only">What is left?</span>
+    actions.innerHTML = `<form class="goal-bar lit" style="flex:1" data-el="form"><span class="sr-only">What is left?</span>
       <input type="text" placeholder="Say or type what's left" enterkeyhint="send" autocomplete="off">
-      <span class="mic-wrap"><button class="mic-btn" type="submit" aria-label="Send">${icon('send', 22, 2.4)}</button></span></form>`;
+      <button class="goal-send" type="submit" aria-label="Send">${icon('send', 22, 2.4)}</button></form>`;
     const form = $(view, '[data-el=form]');
     const input = $<HTMLInputElement>(form, 'input');
     input.focus();

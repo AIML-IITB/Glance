@@ -1,11 +1,13 @@
 // Talking: the phone is set down; Glance talks the user through the steps.
 // Voice back-and-forth by default; text via the pull tab; the camera only when needed.
+import { PHOTO_SKIPPED } from '../contracts';
 import type { GlanceSession } from '../guide/session';
 import type { Frame, Step, StepKind, Turn } from '../types';
 import { openCamera } from './camera-view';
 import { TINT, type Ctx, type Phase, type Who } from './ctx';
-import { $, el, leave, esc, frameUrl } from './dom';
+import { $, el, leave, esc } from './dom';
 import { icon, KIND_ICON } from './icons';
+import { shotHtml } from './marks';
 
 interface Line { who: Who; text: string; kind?: StepKind; step: number }
 
@@ -19,6 +21,9 @@ export interface TalkView {
   setHidden(hidden: boolean): void;
   destroy(): void;
 }
+
+const SPEEDS = [0.67, 1, 1.25, 1.5, 2];
+const speedLabel = (s: number) => `${s}<small>×</small>`;
 
 export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void, onRestart: () => void): TalkView {
   const st = session.state;
@@ -36,6 +41,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       <span class="n cond" data-el="stepn"></span><span class="segs" data-el="segs"></span>
       <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
     </button>
+    <button class="glass gbtn speed-btn cond" type="button" data-act="speed" aria-label="Speech speed">${speedLabel(ctx.speaker.speed)}</button>
     <button class="glass gbtn" type="button" data-act="exit" aria-label="Exit and start over">${icon('exit', 20)}</button>
   </div>
   <div class="layer cloud-banner hidden" data-el="banner"><span class="fadein">${icon('askcloud', 18, 2.2)}Cloud mode<button type="button" data-act="cloud" aria-label="Leave cloud mode">${icon('close', 13, 2.6)}</button></span></div>
@@ -49,11 +55,12 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     </div>
   </div>
   <div class="layer bars idle" aria-hidden="true">${[10, 18, 30, 22, 40, 28, 52, 34, 44, 24, 32, 16, 10, 20, 36, 26, 14].map((h, k) => `<span style="height:${h}px;animation-delay:${(k * 0.07).toFixed(2)}s"></span>`).join('')}</div>
+  <button class="layer skip-voice glass hidden" type="button" data-act="skip-voice" aria-label="Skip to the end of what Glance is saying">${icon('next', 16, 2.4)}Skip</button>
   <button class="layer type-tab" type="button" data-act="text" aria-label="Type instead">${icon('keyboard', 14)}<i></i></button>
   <nav class="layer glass dock" aria-label="Controls">
     <button class="gbtn plain" type="button" data-act="back" aria-label="Back one step">${icon('stepback', 24)}</button>
     <button class="gbtn plain cloud-btn" type="button" data-act="cloud" aria-pressed="false" aria-label="Cloud mode: ask the cloud model">${icon('askcloud', 24)}</button>
-    <button class="talk-mic" type="button" data-act="mic" aria-label="Mute the microphone">${icon('mic', 28, 2.2)}</button>
+    <button class="mic-toggle" type="button" data-act="mic" aria-pressed="false" aria-label="Microphone off. Tap to talk to Glance.">${icon('mic', 26, 2.2)}</button>
     <button class="gbtn plain cam-btn" type="button" data-act="camera" aria-label="Open the camera"><span class="halo hidden"></span><span class="halo late hidden"></span>${icon('camera', 22)}</button>
     <button class="gbtn done-btn" type="button" data-act="done" aria-label="Step done, go to the next step">${icon('check', 24, 3)}</button>
   </nav>
@@ -90,15 +97,26 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     $v('[data-el=stepn]').innerHTML = total() ? `${n}<small>/${total()}</small>` : '';
     $v('[data-el=segs]').innerHTML = Array.from({ length: total() }, (_, k) => `<span class="${k + 1 < n ? 'done' : k + 1 === n ? 'now' : ''}"></span>`).join('');
     backBtn.disabled = n <= 1;
-    if (focusTurn && focusTurn.step === n && ctx.frames.last) {
-      const [y0, x0, y1, x1] = focusTurn.focus!.box;
-      hero.innerHTML = `<div class="focus-card fadein"><img alt="The photo the cloud looked at, with ${esc(focusTurn.focus!.label)} boxed" src="${frameUrl(ctx.frames.last.base64)}">
-        <div class="focus-box" style="top:${y0 / 10}%;left:${x0 / 10}%;height:${(y1 - y0) / 10}%;width:${(x1 - x0) / 10}%"></div>
-        <span class="focus-label" style="top:calc(${y1 / 10}% + 8px);left:${Math.min(x0 / 10, 60)}%">${esc(focusTurn.focus!.label)}</span></div>`;
+    if (asking) {
+      // The cloud wants a photo: say exactly of what. Skipping (or moving to another step) is always allowed.
+      const what = st.photoOf ?? 'what you are asking about';
+      const key = `ask|${what}`;
+      if (hero.dataset.key === key) return;
+      hero.dataset.key = key;
+      hero.innerHTML = `<div class="photo-ask glass fadein" role="group" aria-label="Photo request">
+        <span class="ic">${icon('camera', 26)}</span>
+        <div class="t"><small>Take a photo so I can check</small><b>${esc(what)}</b></div>
+        <div class="row"><button class="secondary" type="button" data-act="skip-photo">Skip</button>
+        <button class="primary" type="button" data-act="camera">${icon('camera', 18)}Take photo</button></div></div>`;
       return;
     }
-    if (asking && ctx.frames.last) {
-      hero.innerHTML = `<div class="focus-card fadein"><img alt="The last photo" src="${frameUrl(ctx.frames.last.base64)}" style="opacity:.75"></div>`;
+    if (focusTurn?.highlights && focusTurn.step === n && ctx.frames.last) {
+      // The cloud's answer came with its photo highlighted: show it whole, with every box.
+      const marks = focusTurn.highlights;
+      const key = `marks|${focusTurn.at}`;
+      if (hero.dataset.key === key) return;
+      hero.dataset.key = key;
+      hero.innerHTML = `<div class="shot-area hero-shot fadein">${shotHtml(ctx.frames.last, `The photo the cloud looked at, with ${marks.map((m) => m.label).join(', ')} highlighted`, marks)}</div>`;
       return;
     }
     const s = stepOf(n);
@@ -180,15 +198,21 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   }
 
   // ---------- speech + listening ----------
-  let micMuted = false;
+  // The mic is off until the user taps it.
+  let micMuted = true;
   const offWord = ctx.speaker.onWord((text, idx) => {
     if (text !== speakingText) { speakingText = text; thinking = 'idle'; interim = ''; waitingIntro = false; }
     speakingAt = idx;
     bars.classList.remove('idle');
     paintTranscript();
   });
+  const skipBtn = $v('[data-act=skip-voice]');
   const offSpeaking = ctx.speaker.onSpeaking((s) => {
+    skipBtn.classList.toggle('hidden', !s);
     if (s) { ctx.listener.pause(); bars.classList.remove('idle'); return; }
+    // Speech is over (finished or skipped), so the intro is too: show what the models are really doing.
+    waitingIntro = false;
+    thinking = ctx.bus.phase;
     speakingAt = Number.MAX_SAFE_INTEGER;
     paintTranscript();
     speakingText = '';
@@ -218,13 +242,14 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   async function ask(text: string) {
     const q = text.trim();
     if (!q) return;
+    ctx.speaker.cancel();
     if (asking) cancelPhoto();
     focusTurn = null;
     interim = q;
     paintTranscript();
     interim = '';
     const turn = await session.ask(q);
-    if (turn?.focus && turn.look?.ok) focusTurn = turn;
+    if (turn?.highlights && turn.look?.ok) focusTurn = turn;
     paintAll();
   }
 
@@ -242,7 +267,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     paintStep();
   }
   function cancelPhoto() {
-    photoReject?.(new Error('Photo skipped'));
+    photoReject?.(new Error(PHOTO_SKIPPED));
     photoResolve = photoReject = null;
     setAsking(false);
   }
@@ -268,7 +293,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         // The user chose to show the cloud something.
         focusTurn = null;
         const turn = await session.lookNow();
-        if (turn?.focus && turn.look?.ok) focusTurn = turn;
+        if (turn?.highlights && turn.look?.ok) focusTurn = turn;
         paintAll();
       }
     } catch {
@@ -330,7 +355,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     const o = el(`<section class="fullscreen" aria-label="Full log"><div class="head"><b>${icon('log', 22)}Log</b>
       <button class="glass gbtn" type="button" data-act="close-full" aria-label="Close full log">${icon('close', 18)}</button></div>
       <div class="legend"><span><i style="background:#FF7A1A"></i>You</span><span><i style="background:#4FD1E8"></i>On device</span><span><i style="background:#FFD21F"></i>Cloud</span>
-      <span>${icon('action', 15)}Action</span><span>${icon('location', 15)}Location</span><span>${icon('inspect', 15)}Inspection</span></div>
+      <span>${icon('action', 15)}Action</span><span>${icon('location', 15)}Location</span><span>${icon('inspect', 15)}Inspection</span><span>${icon('test', 15)}Testing</span></div>
       <div class="list">${logRows(logLines, true)}</div></section>`);
     view.append(o);
   }
@@ -396,6 +421,16 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       }
       case 'confirm-step': closeOverlay(); void goTo(Math.min(picked, reached)); break;
       case 'close-overlay': closeOverlay(); break;
+      // Stop speaking; the whole line stays on screen to read.
+      case 'skip-voice': ctx.speaker.cancel(); break;
+      case 'speed': {
+        const next = SPEEDS[(SPEEDS.indexOf(ctx.speaker.speed) + 1) % SPEEDS.length];
+        ctx.speaker.speed = next;
+        t.innerHTML = speedLabel(next);
+        t.setAttribute('aria-label', `Speech speed ${next} times`);
+        break;
+      }
+      case 'skip-photo': cancelPhoto(); break;
       case 'retry-q':
       case 'confirm-q': {
         const q = pending;
@@ -416,21 +451,24 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       case 'cloud': {
         const on = !session.cloudMode;
         setCloud(on);
-        void ctx.speaker.say(on ? 'Cloud mode. I will use the cloud model for your questions.' : 'Back on this device.');
         break;
       }
       case 'camera': closeOverlay(); void openCam(); break;
       case 'mic':
         micMuted = !micMuted;
-        micBtn.classList.toggle('muted', micMuted);
-        micBtn.setAttribute('aria-label', micMuted ? 'Unmute the microphone' : 'Mute the microphone');
-        if (micMuted) ctx.listener.pause(); else ctx.listener.resume();
+        micBtn.classList.toggle('on', !micMuted);
+        micBtn.setAttribute('aria-pressed', String(!micMuted));
+        micBtn.setAttribute('aria-label', micMuted ? 'Microphone off. Tap to talk to Glance.' : 'Microphone on. Tap to turn it off.');
+        // Turning the mic on interrupts Glance, so it never listens to its own voice.
+        if (micMuted) ctx.listener.pause();
+        else { ctx.speaker.cancel(); ctx.listener.resume(); }
         break;
       case 'replay': {
         const l = logLines[i];
         if (!l) break;
         view.querySelectorAll('.log-row').forEach((r) => r.classList.toggle('playing', Number((r as HTMLElement).dataset.i) === i));
         ctx.bus.aiWho = l.who === 'user' ? 'device' : l.who;
+        ctx.speaker.cancel();
         void ctx.speaker.say(l.text);
         break;
       }
@@ -447,6 +485,10 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
 
   async function goTo(n: number) {
     if (n < 1 || n > total() || n > reached + 1) return;
+    // Moving on skips a photo the cloud asked for, so the step change isn't stuck behind it.
+    if (asking) cancelPhoto();
+    // Stop talking about the old step right away, so the new one isn't queued behind it.
+    ctx.speaker.cancel();
     focusTurn = null;
     ctx.bus.aiWho = 'device';
     reached = Math.max(reached, n);

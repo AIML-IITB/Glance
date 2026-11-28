@@ -142,23 +142,64 @@ describe('look-again prompt', () => {
 });
 
 describe('kinds and focus', () => {
-  it('parses step kinds and defaults unknown ones to action', () => {
+  it('parses step kinds, defaults unknown ones to action, and makes step 1 (safety) an action', () => {
     const m = parseSceneMap(JSON.stringify({ steps: [
-      { n: 1, instruction: 'Find the SSD', kind: 'location' },
-      { n: 2, instruction: 'Check it is flat', kind: 'inspection' },
-      { n: 3, instruction: 'Undo the screw', kind: 'banana' },
-      { n: 4, instruction: 'Lift it out' },
+      { n: 1, instruction: 'Shut it down and unplug it', kind: 'inspection' },
+      { n: 2, instruction: 'Find the SSD', kind: 'location' },
+      { n: 3, instruction: 'Check it is flat', kind: 'inspection' },
+      { n: 4, instruction: 'Undo the screw', kind: 'banana' },
+      { n: 5, instruction: 'Lift it out' },
     ] }), 'g');
-    expect(m.steps.map((s) => s.kind)).toEqual(['location', 'inspection', 'action', 'action']);
+    expect(m.steps.map((s) => s.kind)).toEqual(['action', 'location', 'inspection', 'action', 'action']);
   });
-  it('keeps a valid focus box', () => {
-    const u = parseSceneUpdate(JSON.stringify({ answer: 'Yes', focus: { label: 'Battery connector', box: [100, 200, 300, 400] } }));
-    expect(u.focus).toEqual({ label: 'Battery connector', box: [100, 200, 300, 400] });
+  it('keeps valid highlights, up to four', () => {
+    const many = Array.from({ length: 6 }, (_, i) => ({ label: `P${i}`, box: [100, 200, 300, 400] }));
+    const u = parseSceneUpdate(JSON.stringify({ answer: 'Yes', highlights: [{ label: 'Battery connector', box: [100, 200, 300, 400] }, ...many] }));
+    expect(u.highlights?.[0]).toEqual({ label: 'Battery connector', box: [100, 200, 300, 400] });
+    expect(u.highlights).toHaveLength(4);
   });
-  it('drops a broken focus box', () => {
+  it('drops broken highlight boxes', () => {
     for (const box of [[1, 2, 3], [300, 200, 100, 400], [0, 0, 2000, 10], 'x']) {
-      expect(parseSceneUpdate(JSON.stringify({ answer: 'Yes', focus: { label: 'P', box } })).focus).toBeUndefined();
+      expect(parseSceneUpdate(JSON.stringify({ answer: 'Yes', highlights: [{ label: 'P', box }] })).highlights).toBeUndefined();
     }
-    expect(parseSceneUpdate(JSON.stringify({ answer: 'Yes', focus: { box: [1, 2, 3, 4] } })).focus).toBeUndefined();
+    expect(parseSceneUpdate(JSON.stringify({ answer: 'Yes', highlights: [{ box: [1, 2, 3, 4] }] })).highlights).toBeUndefined();
+  });
+});
+
+describe('find parts', () => {
+  it('keeps valid boxes, drops bad ones, caps the count', async () => {
+    const { parseFoundParts, findParts, MAX_PARTS } = await import('../src/scene/look');
+    const many = Array.from({ length: 20 }, (_, i) => ({ label: `Part ${i}`, box_2d: [10, 10, 100, 100] }));
+    expect(parseFoundParts(JSON.stringify({ items: many }))).toHaveLength(MAX_PARTS);
+    const parts = parseFoundParts(JSON.stringify({ items: [
+      { label: 'Kettle', box_2d: [100, 200, 900, 800] },
+      { label: 'Backwards', box_2d: [500, 500, 100, 100] },
+      { label: 'Too big', box_2d: [0, 0, 1200, 500] },
+      { label: '', box_2d: [1, 1, 2, 2] },
+      { label: 'Lid', box_2d: ['120', 300, 250, 700] },
+    ] }));
+    expect(parts).toEqual([
+      { label: 'Kettle', box: [100, 200, 900, 800] },
+      { label: 'Lid', box: [120, 300, 250, 700] },
+    ]);
+    const model = { generateContent: async () => ({ response: { text: () => '{"items":[{"label":"Switch","box_2d":[1,2,3,4]}]}' } }) };
+    expect(await findParts(model as never, { base64: 'x', mimeType: 'image/jpeg', w: 1, h: 1, at: 0 } as never)).toEqual([{ label: 'Switch', box: [1, 2, 3, 4] }]);
+  });
+});
+
+describe('step kinds and summary', () => {
+  it('keeps testing steps and the spoken summary', async () => {
+    const { parseSceneMap } = await import('../src/scene/look');
+    const map = parseSceneMap(JSON.stringify({
+      device: 'laptop', summary: 'A laptop. Ten steps.', parts: [], fasteners: [], hazards: [], unsure: [],
+      steps: [
+        { n: 1, instruction: 'Check the screws', partIds: [], fastenerIds: [], doneWhen: 'x', kind: 'inspection' },
+        { n: 2, instruction: 'Undo the screws', partIds: [], fastenerIds: [], doneWhen: 'x', kind: 'action' },
+        { n: 3, instruction: 'Press each key', partIds: [], fastenerIds: [], doneWhen: 'x', kind: 'testing' },
+        { n: 4, instruction: 'Odd', partIds: [], fastenerIds: [], doneWhen: 'x', kind: 'dance' },
+      ],
+    }), 'fix it');
+    expect(map.summary).toBe('A laptop. Ten steps.');
+    expect(map.steps.map((s) => s.kind)).toEqual(['action', 'action', 'testing', 'action']);
   });
 });

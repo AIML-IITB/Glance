@@ -11,6 +11,8 @@ const VOICE = 'af_heart';
 export interface KokoroSpeaker extends EventSpeaker {
   /** Download and load the voice model. Called at startup; say() waits for it. */
   load(): Promise<void>;
+  /** Speaking speed, 1 = normal. Applies from the next sentence. */
+  speed: number;
 }
 
 export function createKokoroSpeaker(): KokoroSpeaker {
@@ -24,6 +26,7 @@ export function createKokoroSpeaker(): KokoroSpeaker {
     }
   };
 
+  let speed = 1;
   let model: Promise<KokoroTTS> | null = null;
   const load = () => {
     const gpu = !!(navigator as unknown as { gpu?: unknown }).gpu;
@@ -78,11 +81,11 @@ export function createKokoroSpeaker(): KokoroSpeaker {
     set(true);
     try {
       // Generate the next sentence while this one plays.
-      let next = tts.generate(parts[0].text, { voice: VOICE });
+      let next = tts.generate(parts[0].text, { voice: VOICE, speed });
       for (let i = 0; i < parts.length; i++) {
         const out = await next;
         if (mine !== epoch) return;
-        if (i + 1 < parts.length) next = tts.generate(parts[i + 1].text, { voice: VOICE });
+        if (i + 1 < parts.length) next = tts.generate(parts[i + 1].text, { voice: VOICE, speed });
         await play(out.audio, out.sampling_rate, text, parts[i].at, parts[i].text);
         if (mine !== epoch) return;
       }
@@ -96,6 +99,12 @@ export function createKokoroSpeaker(): KokoroSpeaker {
       return speaking;
     },
     load: () => load().then(() => undefined),
+    get speed() {
+      return speed;
+    },
+    set speed(s: number) {
+      speed = s;
+    },
     onSpeaking(cb) {
       listeners.add(cb);
       return () => {

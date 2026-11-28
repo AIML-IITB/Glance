@@ -116,7 +116,6 @@ svg { display: block; }
 .shade-bottom { position: absolute; left: 0; right: 0; bottom: 0; height: 300px; background: linear-gradient(0deg, rgba(0,0,0,.85), transparent); pointer-events: none; }
 .topbar { position: absolute; top: 30px; left: 16px; right: 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; z-index: 2; }
 .pill { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px; font-size: 17px; font-weight: 600; }
-.rec-square { width: 8px; height: 8px; border-radius: 2px; background: var(--rec); }
 .flash-on { color: var(--cloud); border-color: rgba(255, 210, 31, .55); }
 .cam-subtitle { position: absolute; left: 20px; right: 20px; bottom: 214px; display: flex; gap: 10px; align-items: flex-start; }
 .cam-subtitle p { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 600; text-shadow: 0 2px 12px rgba(0,0,0,.7); }
@@ -125,10 +124,6 @@ svg { display: block; }
 .shutter { position: relative; width: 92px; height: 92px; border: none; background: transparent; padding: 0; cursor: pointer; touch-action: none; }
 .shutter svg { position: absolute; inset: 0; }
 .shutter .core { position: absolute; left: 12px; top: 12px; width: 68px; height: 68px; border-radius: 50%; background: var(--text); transition: all 200ms var(--ease); }
-.shutter.recording .core { left: 26px; top: 26px; width: 40px; height: 40px; border-radius: 10px; background: var(--rec); box-shadow: 0 0 18px rgba(255, 59, 48, .6); }
-.shutter .ring-progress { transition: stroke-dashoffset 120ms linear; }
-.cam-hints { position: absolute; left: 0; right: 0; bottom: 22px; display: flex; justify-content: center; gap: 18px; font-size: 13px; color: #C9CCD0; }
-.cam-hints span { display: inline-flex; align-items: center; gap: 5px; }
 .chip-user { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%; background: var(--user); color: var(--bg); display: inline-flex; align-items: center; justify-content: center; }
 .cam-error { position: absolute; left: 24px; right: 24px; top: 42%; text-align: center; font-size: 18px; color: #C9CCD0; }
 
@@ -138,13 +133,17 @@ svg { display: block; }
 .dots { display: inline-flex; gap: 5px; }
 .dots span { width: 9px; height: 9px; border-radius: 50%; background: rgba(255,255,255,.18); }
 .dots span.on { background: var(--cloud); }
-.load-mid { position: absolute; left: 0; right: 0; top: 66px; bottom: 103px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 60px; }
-.dial { position: relative; width: 300px; height: 300px; }
-.dial svg { position: absolute; inset: 0; }
-.dial .ring { transition: stroke-dashoffset 200ms linear, stroke 400ms; }
-.dial .pct { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 72px; font-weight: 700; line-height: 1; transition: color 400ms; }
-.dial .pct small { font-size: 30px; color: var(--muted); }
-.stages { display: flex; align-items: flex-start; width: calc(100% - 40px); }
+.load-col { position: absolute; left: 0; right: 0; top: 76px; bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 0 16px 35px; }
+.shot-area { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; container-type: size; }
+.shot { position: relative; width: min(100cqw, 100cqh * var(--r, 1)); max-height: 100cqh; border-radius: 22px; overflow: hidden; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 16px 40px rgba(0,0,0,.55); background: #111; }
+.shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.marks { position: absolute; inset: 0; }
+.mark { position: absolute; border: 2px solid var(--cloud); border-radius: 8px; background: rgba(255,210,31,.08); box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
+.mark-label { position: absolute; left: -2px; top: -2px; transform: translateY(-100%); max-width: 180px; overflow: hidden; text-overflow: ellipsis; padding: 2px 8px; border-radius: 8px 8px 8px 0; background: var(--cloud); color: var(--bg); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.mark:first-child .mark-label { transform: none; border-radius: 6px 0 8px 0; }
+.mark.right .mark-label { left: auto; right: -2px; border-radius: 8px 8px 0 8px; }
+.finding { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px; color: var(--cloud); font-size: 14px; font-weight: 600; }
+.stages { flex: 0 0 auto; display: flex; align-items: flex-start; width: calc(100% - 24px); }
 .stage { display: flex; align-items: flex-start; flex: 1 1 0; }
 .stage:last-child { flex: 0 0 auto; }
 .stage-node { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 56px; }
@@ -157,18 +156,15 @@ svg { display: block; }
 .stage.done .l { color: var(--text); }
 .stage.done .stage-line { background: var(--cloud); }
 .goal-bar {
-  position: absolute; left: 20px; right: 20px; bottom: 35px; display: flex; align-items: center; gap: 8px;
+  flex: 0 0 auto; align-self: stretch; display: flex; align-items: center; gap: 8px;
   height: 68px; padding: 0 6px 0 22px; border-radius: 999px; background: #15171A; border: 1.5px solid var(--line);
   transition: border-color 300ms;
 }
 .goal-bar input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: var(--text); font: 500 18px Barlow, system-ui, sans-serif; }
-.goal-bar.lit, .goal-bar.listening { border-color: var(--user); }
+.goal-bar.lit { border-color: var(--user); }
+.goal-bar.listening { border-color: var(--rec); }
 .goal-bar.sent { border-color: var(--done); }
-.mic-wrap { position: relative; width: 56px; height: 56px; display: inline-flex; flex: 0 0 auto; color: var(--user); }
-.mic-btn { position: relative; width: 56px; height: 56px; border-radius: 50%; border: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; background: var(--line); color: var(--text); transition: background 250ms, color 250ms; touch-action: none; }
-.goal-bar.lit .mic-btn { background: var(--user); color: var(--bg); }
-.goal-bar.listening .mic-btn { background: var(--rec); color: var(--bg); }
-.goal-bar.sent .mic-btn { background: var(--done); color: var(--bg); }
+.goal-send { flex: 0 0 auto; width: 56px; height: 56px; border-radius: 50%; border: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; background: var(--user); color: var(--bg); }
 .load-error { position: absolute; left: 24px; right: 24px; bottom: 120px; text-align: center; color: #FFB4A8; font-size: 15px; }
 
 /* ---------- Talking ---------- */
@@ -191,11 +187,6 @@ svg { display: block; }
 .hero-step { display: flex; align-items: center; gap: 18px; width: 100%; }
 .kind-tile { flex: 0 0 auto; width: 96px; height: 96px; border-radius: 24px; background: rgba(255,122,26,.12); border: 2px solid var(--user); color: var(--user); display: inline-flex; align-items: center; justify-content: center; }
 .hero-step .t { font-size: 30px; line-height: 1.12; font-weight: 700; letter-spacing: -.01em; }
-.focus-card { position: relative; width: 100%; height: 196px; border-radius: 22px; overflow: hidden; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 16px 40px rgba(0,0,0,.55); background: #111; }
-.focus-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.focus-box { position: absolute; border-radius: 10px; border: 3px solid var(--cloud); background: rgba(255,210,31,.16); box-shadow: 0 0 0 4px rgba(0,0,0,.25); }
-.focus-box.dashed { border-style: dashed; }
-.focus-label { position: absolute; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 999px; background: var(--cloud); color: var(--bg); font-size: 14px; font-weight: 700; white-space: nowrap; }
 .divider { height: 1px; margin: 18px 20px 0; background: rgba(255,255,255,.08); }
 .transcript {
   flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column-reverse; padding: 0 20px;
@@ -224,8 +215,6 @@ svg { display: block; }
 .type-tab { align-self: center; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; margin: 6px 0; border-radius: 999px; border: none; background: rgba(255,255,255,.1); color: #C9CCD0; cursor: pointer; }
 .type-tab i { width: 22px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.35); }
 .dock { margin: 0 14px 34px; height: 92px; border-radius: 46px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; }
-.talk-mic { position: relative; width: 70px; height: 70px; border-radius: 50%; border: none; cursor: pointer; background: var(--tint); color: var(--bg); display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 10px 28px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.35); transition: background 400ms; }
-.talk-mic.muted { background: var(--line); color: var(--muted); }
 .cloud-btn { color: var(--cloud); transition: background 300ms, color 300ms; }
 .cloud-btn[aria-pressed="true"] { background: var(--cloud); color: var(--bg); }
 .done-btn { width: 52px; height: 52px; border: none; background: var(--done); color: var(--bg); box-shadow: 0 8px 20px rgba(52,209,122,.35); }
@@ -318,3 +307,26 @@ svg { display: block; }
 .q-pop { position: absolute; left: 24px; right: 24px; bottom: 146px; z-index: 4; display: flex; gap: 10px; padding: 8px; border-radius: 999px; animation: popUp 320ms var(--ease) both; box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 14px 40px rgba(0,0,0,.45); }
 .q-pop.out { animation: popOut 180ms ease both; pointer-events: none; }
 .q-pop button { flex: 1; height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+
+/* Mic toggle (loading, camera, talk): off by default; tap to turn on. On = red, bigger, pulsing. */
+@keyframes micPulse { 0% { box-shadow: 0 0 0 0 rgba(255,59,48,.55); } 100% { box-shadow: 0 0 0 18px rgba(255,59,48,0); } }
+.mic-toggle { position: relative; flex: 0 0 auto; width: 56px; height: 56px; border-radius: 50%; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.08); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: transform 250ms var(--ease), background 250ms, color 250ms, border-color 250ms; }
+.mic-toggle:disabled { opacity: .4; cursor: default; }
+.mic-toggle.on { background: var(--rec); border-color: transparent; color: #fff; transform: scale(1.22); animation: micPulse 1.4s ease-out infinite; }
+.dock .mic-toggle { width: 64px; height: 64px; }
+@media (prefers-reduced-motion: reduce) { .mic-toggle.on { animation: none; } }
+
+/* Photo request card (talk screen) */
+.photo-ask { width: 100%; display: grid; grid-template-columns: auto 1fr; gap: 12px 14px; align-items: center; padding: 16px; border-radius: 24px; border-color: rgba(255,210,31,.45); }
+.photo-ask .ic { width: 52px; height: 52px; border-radius: 16px; background: rgba(255,210,31,.14); color: var(--cloud); display: inline-flex; align-items: center; justify-content: center; }
+.photo-ask .t small { display: block; color: var(--muted); font-size: 14px; }
+.photo-ask .t b { display: block; font-size: 22px; line-height: 1.2; color: var(--text); }
+.photo-ask .row { grid-column: 1 / -1; display: flex; gap: 10px; }
+.photo-ask .row button { flex: 1; height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.speed-btn { width: auto; min-width: 48px; padding: 0 12px; border-radius: 999px; font-size: 17px; font-weight: 700; color: var(--text); }
+.speed-btn small { font-size: 13px; color: var(--muted); margin-left: 1px; }
+.skip-voice { align-self: center; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px; margin: -4px 0 6px; border-radius: 999px; color: var(--text); font: 600 14px Barlow, system-ui, sans-serif; cursor: pointer; }
+.hero-shot { height: 260px; }
+/* On the talk screen the highlighted part is the point: labels go under the box, not over it. */
+.hero-shot .mark-label, .hero-shot .mark:first-child .mark-label { top: auto; bottom: -2px; transform: translateY(100%); border-radius: 0 8px 8px 8px; }
+.hero-shot .mark.right .mark-label { border-radius: 8px 0 8px 8px; }

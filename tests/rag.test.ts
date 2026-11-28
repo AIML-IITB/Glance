@@ -106,3 +106,22 @@ describe('embedder helpers', () => {
     expect(calibrationFor('Xenova/bge-small-en-v1.5')).toEqual({ lo: 0.55, hi: 0.8 });
   });
 });
+
+describe('cloud teaches the device', () => {
+  it('turns notes into searchable chunks, merges newer answers, and puts them on the job sheet', async () => {
+    const { parseNotes } = await import('../src/scene/look');
+    const { chunkScene } = await import('../src/rag/chunk');
+    const { mergeUpdate } = await import('../src/scene/merge');
+    const { buildSheet } = await import('../src/guide/prompt');
+    const notes = parseNotes([{ q: 'What screwdriver?', a: 'A Phillips number zero.' }, { q: 'what screwdriver?', a: 'dup' }, { q: '', a: 'x' }, { q: 'Where is the battery?', a: 'Under the trackpad.' }]);
+    expect(notes).toEqual([{ q: 'What screwdriver?', a: 'A Phillips number zero.' }, { q: 'Where is the battery?', a: 'Under the trackpad.' }]);
+    const scene = { id: 's', goal: 'g', device: 'laptop', parts: [], fasteners: [], steps: [{ n: 1, instruction: 'Shut it down', partIds: [], fastenerIds: [], doneWhen: 'off' }], hazards: [], unsure: [], notes, version: 1, createdAt: 0 };
+    const noteChunks = chunkScene(scene).filter((c) => c.kind === 'note');
+    expect(noteChunks.map((c) => c.text)).toEqual(['Question: What screwdriver? Answer: A Phillips number zero.', 'Question: Where is the battery? Answer: Under the trackpad.']);
+    const merged = mergeUpdate(scene, { answer: 'ok', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [], notes: [{ q: 'WHERE IS THE BATTERY?', a: 'Next to the fan.' }] });
+    expect(merged.notes).toEqual([{ q: 'What screwdriver?', a: 'A Phillips number zero.' }, { q: 'WHERE IS THE BATTERY?', a: 'Next to the fan.' }]);
+    const sheet = buildSheet(merged);
+    expect(sheet).toContain('1. Shut it down');
+    expect(sheet).toContain('Q: What screwdriver? A: A Phillips number zero.');
+  });
+});

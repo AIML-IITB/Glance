@@ -1,4 +1,5 @@
 // Prompts for the cloud "looks". Output is JSON matching schema.ts.
+import type { LookContext } from '../contracts';
 import type { SceneMap } from '../types';
 
 const SAFETY = `Safety rules (always follow):
@@ -19,11 +20,30 @@ The user's goal: "${goal}"
 Build a Scene Map as JSON:
 - goal: the user's goal.
 - device: what the device is, as specifically as you can see (type, size, state such as "bottom cover removed").
+- summary: the spoken opening, two or three short sentences. Say what you see, then the plan in brief and how many steps. Example: "This is a 14-inch laptop, seen from above. We'll power it down, open the bottom cover, swap the keyboard, then test it. That's eleven steps." Do not read out the steps themselves.
 - parts: list the distinct components you can actually see, aim for 6 to 12 (for example battery, SSD or empty M.2 slot, RAM modules or empty slots, Wi-Fi card, fan, heat pipe, CPU, ports, connectors, speakers), including the ones the goal needs. Give each an id p1, p2, ... a plain name, where it is in words, and what it does.
 - fasteners: every fastener you can see in THIS picture, including screws on or next to the parts above, clips, latches and cable connectors. Only list fasteners you can actually see; never add ones you only expect from knowing the model (for example do not list bottom cover screws if the cover is already off). For each: id f1, f2, ... type (for example Phillips #0 screw, Torx T5 screw, plastic clip, ribbon cable latch), size if you can tell (else empty), where, count of that kind, and partId of the part it holds if any.
-- steps: ordered steps to reach the goal, numbered from 1. Use 5 to 12 steps. Each instruction is ONE short spoken sentence of at most 25 words. Each has partIds, fastenerIds (ids from above, may be empty), an optional warning, doneWhen (how the user can tell it is finished), and kind: action (the user does something), location (the user finds something) or inspection (the user checks something). Steps may cover things not visible yet, such as "Remove the bottom panel"; the next looks will fill in the details then.
+- steps: ordered steps to reach the goal, numbered from 1. Use 8 to 16 steps; more small steps are better than a few big ones. Each instruction is ONE short spoken sentence of at most 25 words, with ONE thing to do: split "remove the screws and lift the cover" into two steps. Each has partIds, fastenerIds (ids from above, may be empty), an optional warning, doneWhen (how the user can tell it is finished), and kind:
+  - inspection: the user looks at or checks something (find the screws, check a cable is seated, look for damage). Put one before any action that needs care.
+  - action: the user does something by hand (unscrew, lift, unplug, connect).
+  - testing: the user tries it out to confirm it works (power on, press each key, run water through). End the job with at least one testing step.
+  Use a real mix: at least two inspection steps and at least one testing step, and no more than about two thirds actions. Never join two actions with "and" in one step (step 1, the safety step, is the only exception).
+  Example plan for "replace the SSD" (a different job, only to show the size and mix of steps):
+    1 action: Shut the laptop down, unplug the charger, and disconnect the battery before touching anything inside.
+    2 inspection: Find the ten screws around the edge of the bottom cover.
+    3 action: Undo the ten screws.
+    4 action: Lift the bottom cover off from the hinge end.
+    5 inspection: Check that the battery connector is unplugged.
+    6 inspection: Find the SSD, the flat card next to the fan.
+    7 action: Undo the single screw at the end of the SSD.
+    8 action: Slide the old SSD out of its slot.
+    9 action: Slide the new SSD in at a slight angle.
+    10 action: Press it flat and refit the screw.
+    11 action: Refit the bottom cover and its screws.
+    12 testing: Power on and check the new SSD shows up in the system settings. Steps may cover things not visible yet, such as "Remove the bottom panel"; the next looks will fill in the details then.
 - hazards: safety hazards for this job.
 - unsure: things you could not identify with confidence, and what closer view would help.
+- notes: you are teaching a small on-device assistant that will answer the user's questions without seeing the picture. Write 12 to 20 questions a beginner is likely to ask about this job, each with a short spoken answer from what you see and know about this kind of item. Cover: where each important part is and what it is for, the tools and screw types needed, how to tell each step is done, common mistakes, what NOT to do, what to do if something goes wrong, and anything printed on labels you can read. If an answer depends on something you cannot see, say what to show.
 
 Only list what you see. If the device is unclear or not something you can guide, say so in "unsure" and keep the steps general.
 
@@ -47,8 +67,11 @@ ${steps}
 Current step: ${currentStep}${unsure}`;
 }
 
-export function lookAgainPrompt(ctx: { scene: SceneMap; currentStep: number; lookFor: string; question: string }): string {
-  return `You are Glance, a careful hands-free repair guide. This is a new picture of the same job. Here is what we already know:
+export function lookAgainPrompt(ctx: LookContext): string {
+  const picture = ctx.reused
+    ? `This is an EARLIER picture of the same job, taken ${Math.max(1, Math.round(ctx.reused.ageSec / 60))} minute(s) ago at step ${ctx.reused.takenAtStep}; the user may have changed things since. Answer from it if it clearly shows what the question needs. If it does not (for example the question is about the current state of the work, whether a step is done, or something not in the picture), set needNewPhoto to true, set newPhotoOf to a short phrase naming what the user should photograph, and leave the other fields empty.`
+    : 'This is a new picture of the same job.';
+  return `You are Glance, a careful hands-free repair guide. ${picture} Here is what we already know:
 
 ${summarizeScene(ctx.scene, ctx.currentStep)}
 
@@ -56,18 +79,26 @@ The user asked: "${ctx.question}"
 Look for: "${ctx.lookFor}"
 
 Reply as JSON:
-- answer: a direct spoken answer in one or two short sentences. If the picture does not show enough, say what to show next.
+- answer: a direct spoken answer in one or two short sentences. If the picture does not show enough, say what to show next. If the user asks where something is, the user sees this picture with your highlights, so answer in one short sentence that points at the highlighted part (for example "It's the port on the far left, highlighted.") rather than giving directions.
 - addParts: new parts now visible. Use ids that continue the numbering (the next unused p number).
 - updateParts: existing parts (same id) whose name, where or purpose should change.
 - addFasteners: new fasteners now visible, ids continuing from the f numbers above.
 - steps: only if the plan must change. With replaceStepsFrom set to a step number, these replace that step and all later ones. Without it, they are appended. Otherwise leave steps empty. Keep each instruction one short spoken sentence, and give each a kind (action, location or inspection).
 - currentStep: the step number the user seems to be on, if the picture shows it. Otherwise 0.
 - unsure: things still unclear.
-- focus: if the answer is about one part you can see in this picture, its short label and its box as [ymin, xmin, ymax, xmax] scaled 0 to 1000. Otherwise leave focus out.
+- notes: up to 8 more likely questions with short spoken answers that this picture lets you answer, for the on-device assistant (leave empty if none).
+- highlights: the user is shown this picture with your boxes on it. Box every part your answer is about or tells the user to touch or look at, 1 to 4 of them, each with a short label and its box as [ymin, xmin, ymax, xmax] scaled 0 to 1000. One tight box per part, around the part only. Leave highlights empty only if none of them is visible in this picture.
 
 Do not repeat things already known. Do not invent what you cannot see.
 
 ${SAFETY}
 
 ${STYLE}`;
+}
+
+/** Find parts: name and box what is visible, before the user has said what the job is. */
+export function findPartsPrompt(max: number): string {
+  return `Detect the main object in the image and its distinct parts a person might touch or ask about: controls, buttons, ports, panels, lids, labels, screws and other fasteners.
+Return JSON {"items": [{"label": <short name>, "box_2d": [ymin, xmin, ymax, xmax]}]}, with box_2d normalised to 0-1000.
+Give at most ${max} items, the most useful first, starting with the main object itself. One tight box per item, around the item only. Use plain names a beginner would understand. Do not list things you cannot clearly see.`;
 }

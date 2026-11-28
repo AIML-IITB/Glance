@@ -33,9 +33,21 @@ Glance is a hands-free repair guide for the Firebase #BuildHybridAI hackathon (d
 - `src/scene/*`: first look and look-again, with schema and prompts. Steps have `kind` (action/location/inspection); updates can have a `focus` box (0..1000).
 - `src/main.ts`: wiring. The tracked wrappers set `bus.setPhase('look'|'search'|'guide'|'idle')` and `bus.aiWho`; the UI uses these for the thinking shimmer and tint.
 - `src/ui/app.ts`: flow is camera (first) → loading → talk → finish.
-- `src/ui/camera-view.ts`: full-screen camera; tap for a photo, hold to record.
+- `src/ui/camera-view.ts`: full-screen camera; photos only (tap or Space), no video.
   - Mode `again` (opened from talk) has a ✕ and a camera button that return to talk.
-- `src/ui/loading.ts`: dial reaches 80 without a goal. Once a goal is sent it runs to 100 and moves on; the first look carries on in the background.
+- `src/ui/loading.ts`: the photo (top ~3/4) with parts boxed, a five-stage horizontal progress bar, and the goal prompt. Progress reaches 80 without a goal; once a goal is sent it runs to 100 and moves on; the first look carries on in the background.
+  - Boxes: `findParts` (`src/scene/look.ts`, `PARTS_SCHEMA`, `findPartsPrompt`) is one goal-free cloud call made as soon as the photo is taken. It returns up to 12 `{label, box}` (box_2d, 0..1000). Adapted from Apratim's `locate` call on `origin/apratim`, which needs part names first.
+- Steps have kinds inspection / action / testing (`location` is only used for guide replies). The first-look prompt asks for 8–16 one-thing steps with a real mix and gives a worked example; step 1 (safety) is forced to `action` in code. The cloud also writes `summary`, the spoken opening (`introLine` in `session.ts`).
+- Any user action on the talk screen (step change, ask, replay, mic on) calls `speaker.cancel()` first, so speech never queues up behind clicks. The cloud toggle is silent. A speed button (1×/1.25×/1.5×) sets Kokoro's `speed`.
+- Teacher / TA: the cloud's first look also writes 12–20 `notes` (likely questions with answers, `SceneMap.notes`); each look again can add up to 8 (`mergeNotes` keeps the newest 40). Notes are chunked (`kind: 'note'`) for search, and Nano gets a whole-job sheet (`buildSheet` in `src/guide/prompt.ts`: steps, parts, fasteners, hazards, notes) plus the top 4 hits. Nano's prompt says to answer from these and ask for a look only for something shown "right now" or not covered. Ported from Apratim's branch.
+  - If Nano is unavailable (`LanguageModel.availability()` is not 'available'), Firebase's PREFER_ON_DEVICE quietly uses the cloud model as the guide, and replies are labelled "Cloud".
+- Highlighted photos: a look again returns `highlights` (1–4 `{label, box}`, `SceneUpdate.highlights` / `Turn.highlights`). The talk screen shows that photo whole with every box (`shotHtml` / `marksHtml` in `src/ui/marks.ts`, shared with the loading screen).
+- Talk screen: a speed button (0.67×–2×) and a Skip button (shown while Glance speaks) that stops the current line.
+- Location questions ("where is…", "which port…", or a Nano reply of kind `location`) trigger a look with reason `location`: Nano's spoken directions are skipped and the cloud answers in one line with highlights on the (reused) photo. If that look fails, Nano's directions are spoken instead. On the talk screen, highlight labels sit under their box.
+- Photo reuse: the session keeps the last photo in memory (`lastPhoto`). A look (except a camera press, reason `manual`) sends that photo again first, with `reused: { ageSec, takenAtStep }`; the cloud answers from it or returns `needNewPhoto` + `newPhotoOf`, and only then does Glance ask ("Can you take a photo of …?"). An earlier photo never moves the current step. Nano's need_look `say` is just "Let me check."
+- Photo requests: the session sets `state.photoOf` while it waits; the talk screen shows a card with Take photo / Skip. Skipping, or any step change, rejects with `PHOTO_SKIPPED` (no "sorry" line).
+- `lowScoreThreshold` default is 0.30 (Remote Config `low_score_threshold` overrides it).
+- Mics (loading, camera, talk) are `.mic-toggle`: off by default, tap to toggle; on = red, 1.22× and pulsing. The talk screen does not listen until the mic is tapped.
 - `src/ui/talk.ts`: the main screen.
   - Step pill, hero, transcript with karaoke.
   - Dock: back, cloud, mic, camera, done.

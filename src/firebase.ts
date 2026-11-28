@@ -23,7 +23,7 @@ export interface GlanceSettings {
 export const DEFAULT_SETTINGS: GlanceSettings = {
   sceneModel: 'gemini-3.5-flash-lite',
   guideCloudModel: 'gemini-3.5-flash-lite',
-  lowScoreThreshold: 0.35,
+  lowScoreThreshold: 0.3,
   maxLooks: 6,
 };
 

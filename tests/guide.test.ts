@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { PHOTO_SKIPPED } from '../src/contracts';
 import scene from './fixtures/scene.json';
 import { buildGuidePrompt } from '../src/guide/prompt';
 import { guide, parseGuideReply } from '../src/guide/guide';
@@ -295,12 +296,13 @@ describe('session', () => {
     expect((deps.guide as any).mock.calls.at(-1)[0]).toBe(deps.guideModel);
   });
 
-  it('keeps the focus box from a look', async () => {
+  it('keeps the highlights from a look', async () => {
     const { deps, session } = setup({ replies: [{ action: 'need_look', say: 'Let me take a look.' }] });
-    (deps.lookAgain as any).mockResolvedValueOnce({ answer: 'That one.', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [], focus: { label: 'Plug', box: [1, 2, 3, 4] } });
+    const highlights = [{ label: 'Plug', box: [1, 2, 3, 4] }, { label: 'Port', box: [5, 6, 7, 8] }];
+    (deps.lookAgain as any).mockResolvedValueOnce({ answer: 'That one.', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [], highlights });
     await session.start(S.goal);
     const t = await session.ask('is this it');
-    expect(t?.focus).toEqual({ label: 'Plug', box: [1, 2, 3, 4] });
+    expect(t?.highlights).toEqual(highlights);
   });
 
   it('lookNow, nextStep, prevStep', async () => {
@@ -315,5 +317,129 @@ describe('session', () => {
     await session.prevStep();
     await session.prevStep();
     expect(session.state.currentStep).toBe(1);
+  });
+});
+
+describe('photo requests', () => {
+  it('shows what to photograph while waiting, and a skipped photo is not announced as a failure', async () => {
+    const { deps, said, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.', look_for: 'the ports' }] });
+    await session.start('replace the keyboard');
+    // The earlier photo can't answer, so the cloud names what a new one should show.
+    (deps.lookAgain as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ answer: '', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [], needNewPhoto: true, newPhotoOf: 'the ports on the back' });
+    let skip!: (e: Error) => void;
+    let seen: string | undefined;
+    (deps.camera.capture as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      seen = session.state.photoOf;
+      return new Promise((_, reject) => { skip = reject; });
+    });
+    const asked = session.ask('which port?');
+    await vi.waitFor(() => expect(seen).toBe('the ports on the back'));
+    // Moving on is queued behind the photo; skipping releases it.
+    const moved = session.goTo(2);
+    skip(new Error(PHOTO_SKIPPED));
+    await asked;
+    await moved;
+    expect(session.state.photoOf).toBeUndefined();
+    expect(session.state.currentStep).toBe(2);
+    expect(said.join(' ')).not.toContain("couldn't take a look");
+  });
+});
+
+describe('intro line', () => {
+  it('uses the summary, a punctuated hazard, then step one', async () => {
+    const { introLine } = await import('../src/guide/session');
+    const scene = { summary: "This is a laptop seen from above. We'll swap the keyboard in nine steps", device: 'laptop', hazards: ['Risk of electric shock if the battery is connected'] } as never;
+    const first = { n: 1, instruction: 'Shut the laptop down', partIds: [], fastenerIds: [], doneWhen: '' };
+    expect(introLine(scene, first)).toBe("This is a laptop seen from above. We'll swap the keyboard in nine steps. Be careful: risk of electric shock if the battery is connected. Step one. Shut the laptop down.");
+  });
+  it('falls back to the device without a summary or hazards', async () => {
+    const { introLine } = await import('../src/guide/session');
+    expect(introLine({ device: 'kettle', hazards: [] } as never, null)).toBe('This looks like kettle. Tell me what you would like to do first.');
+  });
+});
+
+describe('device answers from the cloud notes', () => {
+  it('sends the whole-job sheet to the on-device guide', async () => {
+    const { deps, session } = setup({ replies: [{ action: 'answer', say: 'A Phillips number zero.' }] });
+    await session.start('g');
+    await session.ask('what screwdriver do I need?');
+    const input = (deps.guide as ReturnType<typeof vi.fn>).mock.calls.at(-1)![1];
+    expect(input.sheet).toContain('Steps:');
+  });
+});
+
+describe('reusing the last photo', () => {
+  const empty = { addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [] };
+  it('answers from the earlier photo without asking for a new one', async () => {
+    const { deps, said, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.', look_for: 'the fan' }] });
+    await session.start('g');
+    const captures = (deps.camera.capture as ReturnType<typeof vi.fn>).mock.calls.length;
+    (deps.lookAgain as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ...empty, answer: 'The fan is top left.' });
+    const t = await session.ask('where is the fan?');
+    expect((deps.camera.capture as ReturnType<typeof vi.fn>).mock.calls.length).toBe(captures);
+    expect((deps.lookAgain as ReturnType<typeof vi.fn>).mock.calls.at(-1)![2].reused).toBeDefined();
+    expect(t?.look).toMatchObject({ ok: true, reusedPhoto: true });
+    expect(said.at(-1)).toBe('The fan is top left.');
+  });
+  it('asks for a new photo of what the cloud names when the earlier one is not enough', async () => {
+    const { deps, said, session } = setup({ replies: [{ action: 'step_done', say: 'Nice.' }] });
+    await session.start('g');
+    (deps.lookAgain as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({ ...empty, answer: '', needNewPhoto: true, newPhotoOf: 'the open bottom cover' })
+      .mockResolvedValueOnce({ ...empty, answer: 'Yes, the cover is off.' });
+    const t = await session.ask('done');
+    expect(said).toContain('Can you take a photo of the open bottom cover?');
+    expect((deps.lookAgain as ReturnType<typeof vi.fn>).mock.calls.at(-1)![2].reused).toBeUndefined();
+    expect(t?.look).toMatchObject({ ok: true, reusedPhoto: false });
+  });
+  it('a camera press always sends a new photo', async () => {
+    const { deps, session } = setup();
+    await session.start('g');
+    const captures = (deps.camera.capture as ReturnType<typeof vi.fn>).mock.calls.length;
+    await session.lookNow();
+    expect((deps.camera.capture as ReturnType<typeof vi.fn>).mock.calls.length).toBe(captures + 1);
+  });
+});
+
+describe('step changes from looks', () => {
+  const empty = { addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [] };
+  it('an earlier photo never moves the step; a new photo does, and the answer moves with it', async () => {
+    const { deps, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.', look_for: 'x' }, { action: 'need_look', say: 'Let me check.', look_for: 'y' }] });
+    await session.start('g');
+    (deps.lookAgain as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ...empty, answer: 'Old photo says step 3.', currentStep: 3 });
+    const t1 = await session.ask('where am I?');
+    expect(session.state.currentStep).toBe(1);
+    expect(t1?.step).toBe(1);
+    (deps.lookAgain as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({ ...empty, answer: '', needNewPhoto: true, newPhotoOf: 'the cover' })
+      .mockResolvedValueOnce({ ...empty, answer: 'You are on step 3.', currentStep: 3 });
+    const t2 = await session.ask('and now?');
+    expect(session.state.currentStep).toBe(3);
+    expect(t2?.step).toBe(3);
+  });
+});
+
+describe('location questions', () => {
+  const empty = { addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [] };
+  it('detects where-questions and location replies', () => {
+    const reply = { action: 'answer' as const, say: 'It is top left.' };
+    expect(shouldLook({ reply, question: 'Where is the battery?', hits: [hit(0.9)], lowScoreThreshold: 0.3 })).toEqual({ look: true, reason: 'location' });
+    expect(shouldLook({ reply: { ...reply, kind: 'location' }, question: 'the fan?', hits: [hit(0.9)], lowScoreThreshold: 0.3 })).toEqual({ look: true, reason: 'location' });
+    expect(shouldLook({ reply, question: 'How long does it take?', hits: [hit(0.9)], lowScoreThreshold: 0.3 })).toEqual({ look: false });
+  });
+  it('answers with the highlighted photo instead of spoken directions', async () => {
+    const { deps, said, session } = setup({ replies: [{ action: 'answer', say: 'Go to the left side, then down past the fan, then...', kind: 'location' }] });
+    await session.start('g');
+    (deps.lookAgain as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ...empty, answer: "It's the plug on the left, highlighted.", highlights: [{ label: 'Battery plug', box: [1, 2, 3, 4] }] });
+    const t = await session.ask('where is the battery plug?');
+    expect(said).not.toContain('Go to the left side, then down past the fan, then...');
+    expect(said.at(-1)).toBe("It's the plug on the left, highlighted.");
+    expect(t?.highlights).toHaveLength(1);
+  });
+  it('falls back to spoken directions when the look fails', async () => {
+    const { said, session } = setup({ lookFails: true, replies: [{ action: 'answer', say: 'It is under the fan.' }] });
+    await session.start('g');
+    await session.ask('where is the battery plug?');
+    expect(said.at(-1)).toBe('It is under the fan.');
   });
 });

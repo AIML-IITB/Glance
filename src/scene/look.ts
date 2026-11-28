@@ -1,7 +1,7 @@
 // Cloud looks: image first, then text; defensive parsing; retry on 429 / network errors.
 import type { FirstLookFn, LookAgainFn, ModelLike, ModelPart } from '../contracts';
-import type { Fastener, Focus, Frame, Part, SceneMap, SceneUpdate, Step, StepKind } from '../types';
-import { firstLookPrompt, lookAgainPrompt } from './prompt';
+import type { Fastener, Focus, Frame, Note, Part, SceneMap, SceneUpdate, Step, StepKind } from '../types';
+import { findPartsPrompt, firstLookPrompt, lookAgainPrompt } from './prompt';
 
 export interface LookOptions {
   /** Waits between retries in ms. Default 3s, 8s, 20s. */
@@ -134,19 +134,46 @@ function parseSteps(raw: unknown): Step[] {
   return out.map((s, i) => ({ s, i })).sort((a, b) => a.s.n - b.s.n || a.i - b.i).map(({ s }, i) => ({ ...s, n: i + 1 }));
 }
 
-const KINDS: StepKind[] = ['action', 'location', 'inspection'];
+const KINDS: StepKind[] = ['action', 'location', 'inspection', 'testing'];
 /** Unknown or missing kinds count as an action, the most common step. */
 export const asKind = (v: unknown): StepKind => (KINDS.includes(v as StepKind) ? (v as StepKind) : 'action');
 
-/** A valid 0..1000 box with min < max, or undefined. */
-function parseFocus(v: unknown): Focus | undefined {
-  if (!isRec(v)) return undefined;
-  const label = asStr(v.label);
-  const b = asArr(v.box).map((x) => asInt(x));
+export const MAX_HIGHLIGHTS = 4;
+
+function parseHighlights(v: unknown): Focus[] {
+  return asArr(v)
+    .map((r) => (isRec(r) ? toFocus(r.label, r.box) : undefined))
+    .filter((f): f is Focus => !!f)
+    .slice(0, MAX_HIGHLIGHTS);
+}
+
+/** A label with a valid 0..1000 box (min < max), or undefined. */
+function toFocus(rawLabel: unknown, rawBox: unknown): Focus | undefined {
+  const label = asStr(rawLabel);
+  const b = asArr(rawBox).map((x) => asInt(x));
   if (!label || b.length !== 4 || b.some((x) => x === undefined || x < 0 || x > 1000)) return undefined;
   const [y0, x0, y1, x1] = b as number[];
   if (y0 >= y1 || x0 >= x1) return undefined;
   return { label, box: [y0, x0, y1, x1] };
+}
+
+export const MAX_NOTES = 25;
+
+/** The cloud's teaching notes: question and answer both present, no repeated questions, capped. */
+export function parseNotes(v: unknown): Note[] {
+  const seen = new Set<string>();
+  const out: Note[] = [];
+  for (const r of asArr(v)) {
+    if (!isRec(r)) continue;
+    const q = asStr(r.q);
+    const a = asStr(r.a);
+    const key = q.toLowerCase();
+    if (!q || !a || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ q, a });
+    if (out.length >= MAX_NOTES) break;
+  }
+  return out;
 }
 
 function newId(): string {
@@ -162,6 +189,8 @@ export function parseSceneMap(text: string, goal: string): SceneMap {
   for (const f of fasteners) if (f.partId && !partIds.has(f.partId)) delete f.partId;
   const steps = parseSteps(o.steps).map((s) => ({
     ...s,
+    // Step 1 is always the safety step: something the user does.
+    ...(s.n === 1 ? { kind: 'action' as const } : {}),
     partIds: s.partIds.filter((id) => partIds.has(id)),
     fastenerIds: s.fastenerIds.filter((id) => fastenerIds.has(id)),
   }));
@@ -169,11 +198,13 @@ export function parseSceneMap(text: string, goal: string): SceneMap {
     id: newId(),
     goal: goal.trim() || asStr(o.goal),
     device: asStr(o.device) || 'Unknown device',
+    ...(asStr(o.summary) ? { summary: asStr(o.summary) } : {}),
     parts,
     fasteners,
     steps,
     hazards: asStrArr(o.hazards),
     unsure: asStrArr(o.unsure),
+    notes: parseNotes(o.notes),
     version: 1,
     createdAt: Date.now(),
   };
@@ -193,12 +224,19 @@ export function parseSceneUpdate(text: string): SceneUpdate {
     steps: parseSteps(o.steps),
     unsure: asStrArr(o.unsure),
   };
+  const notes = parseNotes(o.notes);
+  if (notes.length) update.notes = notes;
   const from = asInt(o.replaceStepsFrom);
   if (from !== undefined && from >= 1) update.replaceStepsFrom = from;
   const cur = asInt(o.currentStep);
   if (cur !== undefined && cur >= 1) update.currentStep = cur;
-  const focus = parseFocus(o.focus);
-  if (focus) update.focus = focus;
+  const highlights = parseHighlights(o.highlights);
+  if (highlights.length) update.highlights = highlights;
+  if (o.needNewPhoto === true) {
+    update.needNewPhoto = true;
+    const of = asStr(o.newPhotoOf);
+    if (of) update.newPhotoOf = of;
+  }
   return update;
 }
 
@@ -211,3 +249,20 @@ export const lookAgain: LookAgainFn = async (model, frame, ctx, opts?: LookOptio
   const text = await generate(model, imageThenText(frame, lookAgainPrompt(ctx)), opts ?? {});
   return parseSceneUpdate(text);
 };
+
+// ---------- find parts (before the goal is known) ----------
+
+export const MAX_PARTS = 12;
+
+export function parseFoundParts(text: string): Focus[] {
+  return asArr(parseJsonObject(text).items)
+    .map((v) => (isRec(v) ? toFocus(v.label, v.box_2d) : undefined))
+    .filter((f): f is Focus => !!f)
+    .slice(0, MAX_PARTS);
+}
+
+/** Names and boxes the visible parts of a photo. One small cloud call; nothing is stored. */
+export async function findParts(model: ModelLike, frame: Frame, opts: LookOptions = {}): Promise<Focus[]> {
+  const text = await generate(model, imageThenText(frame, findPartsPrompt(MAX_PARTS)), opts);
+  return parseFoundParts(text);
+}

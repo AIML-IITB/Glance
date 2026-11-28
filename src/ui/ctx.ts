@@ -1,9 +1,9 @@
 // Shared state and services for the UI screens.
 import type { Camera } from '../contracts';
 import type { GlanceSession } from '../guide/session';
-import type { Frame } from '../types';
+import type { Focus, Frame } from '../types';
 import type { PausableListener } from '../voice/listener';
-import type { EventSpeaker } from '../voice/speaker';
+import type { KokoroSpeaker } from '../voice/kokoro';
 
 /** Who is talking: decides the screen tint. */
 export type Who = 'user' | 'device' | 'cloud';
@@ -57,7 +57,7 @@ export class Frames {
 
 export interface Ctx {
   root: HTMLElement;
-  speaker: EventSpeaker;
+  speaker: KokoroSpeaker;
   listener: PausableListener;
   /** The device camera (live preview + capture). */
   camera: Camera;
@@ -68,6 +68,8 @@ export interface Ctx {
   initNano(): void;
   /** Loads the on-device pieces (embedding model). Resolves even if they fall back. */
   prepareDevice(): Promise<void>;
+  /** Names and boxes the visible parts of a photo (one cloud call, before the goal is known). */
+  findParts(frame: Frame): Promise<Focus[]>;
   /** A fresh session (used at the start and on "start over"). */
   newSession(): GlanceSession;
 }
