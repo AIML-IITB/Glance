@@ -92,9 +92,10 @@ describe('shouldLook', () => {
   it('step_done', () => {
     expect(shouldLook({ ...base, reply: r('step_done'), question: 'all done' })).toEqual({ look: true, reason: 'step_done' });
   });
-  it('low_score', () => {
-    expect(shouldLook({ ...base, hits: [hit(0.1)], reply: r('answer'), question: 'what is the weather' })).toEqual({ look: true, reason: 'low_score' });
-    expect(shouldLook({ ...base, hits: [], reply: r('answer'), question: 'hmm' }).reason).toBe('low_score');
+  it('weak retrieval alone does not look (Nano has the whole-job sheet)', () => {
+    expect(shouldLook({ ...base, hits: [hit(0.1)], reply: r('answer'), question: 'what is the weather' })).toEqual({ look: false });
+    expect(shouldLook({ ...base, hits: [], reply: r('answer'), question: 'hmm' })).toEqual({ look: false });
+    expect(shouldLook({ ...base, hits: [hit(0.1)], reply: r('need_look'), question: 'hmm' }).reason).toBe('model_asked');
   });
   it('no look for a confident answer', () => {
     expect(shouldLook({ ...base, reply: r('answer'), question: 'what screwdriver do I need' })).toEqual({ look: false });
@@ -211,20 +212,31 @@ describe('session', () => {
     expect(deps.lookAgain).toHaveBeenCalledOnce();
   });
 
-  it('low score triggers a look', async () => {
-    const { session } = setup({ score: 0.05 });
+  it('an off-topic question with a low score makes no cloud call', async () => {
+    const { deps, said, session } = setup({ score: 0.05, replies: [{ action: 'answer', say: 'I can only help with this job.' }] });
     await session.start(S.goal);
-    const t = await session.ask('something odd');
-    expect(t?.look?.reason).toBe('low_score');
+    const t = await session.ask("what's the weather today?");
+    expect(t?.look).toBeUndefined();
+    expect(deps.lookAgain).not.toHaveBeenCalled();
+    expect(said.at(-1)).toBe('I can only help with this job.');
   });
 
-  it('respects maxLooks', async () => {
-    const { deps, said, session } = setup({ maxLooks: 1, replies: [{ action: 'need_look', say: 'Let me take a look.' }] });
-    await session.start(S.goal);
-    const t = await session.ask('is this right');
-    expect(deps.lookAgain).not.toHaveBeenCalled();
+  it('maxLooks caps new photos; re-sending the last photo does not use it up', async () => {
+    const { deps, said, session } = setup({ maxLooks: 1, replies: [
+      { action: 'need_look', say: 'Let me check.' },
+      { action: 'need_look', say: 'Let me check.' },
+    ] });
+    await session.start(S.goal); // the first photo uses the only new-photo slot
+    // The last photo answers: allowed even at the cap, still counted as a cloud look.
+    const t1 = await session.ask('is this right');
+    expect(t1?.look).toMatchObject({ ok: true, reusedPhoto: true });
+    expect(session.state.looks).toBe(2);
+    // The cloud needs a new photo: the cap blocks it.
+    (deps.lookAgain as any).mockResolvedValueOnce({ answer: '', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [], needNewPhoto: true, newPhotoOf: 'the connector' });
+    const t2 = await session.ask('is this right');
     expect(said.at(-1)).toContain("can't look again");
-    expect(t?.look?.ok).toBe(false);
+    expect(t2?.look?.ok).toBe(false);
+    expect(deps.camera.capture).toHaveBeenCalledTimes(1);
   });
 
   it('look failure is spoken and the loop continues', async () => {
@@ -441,5 +453,17 @@ describe('location questions', () => {
     await session.start('g');
     await session.ask('where is the battery plug?');
     expect(said.at(-1)).toBe('It is under the fan.');
+  });
+});
+
+describe('regressions (fix/ui-talk-bugs)', () => {
+  it('a look that shortens the plan keeps the current step inside it', async () => {
+    const { deps, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.' }] });
+    (deps.mergeUpdate as any).mockImplementation((sc: SceneMap) => ({ ...sc, steps: sc.steps.slice(0, 3), version: sc.version + 1 }));
+    await session.start(S.goal);
+    for (let i = 0; i < 6; i++) await session.nextStep();
+    expect(session.state.currentStep).toBe(7);
+    await session.ask('is this right?');
+    expect(session.state.currentStep).toBe(3);
   });
 });

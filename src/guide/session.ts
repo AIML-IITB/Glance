@@ -81,6 +81,9 @@ export function createSession(deps: SessionDeps): GlanceSession {
 
   // The last photo the cloud saw, kept in memory only, so a later question can reuse it.
   let lastPhoto: { frame: Frame; at: number; step: number } | null = null;
+  // New photos sent this session (first look included). maxLooks caps these; re-sending the last photo
+  // (highlights, "is this right?") is still a cloud call and is counted in state.looks, but doesn't use up the cap.
+  let photosSent = 0;
   const keepPhoto = (frame: Frame) => { lastPhoto = { frame, at: Date.now(), step: state.currentStep }; };
 
   /**
@@ -98,19 +101,20 @@ export function createSession(deps: SessionDeps): GlanceSession {
       state.scene = deps.mergeUpdate(state.scene!, update);
       // An earlier photo shows the past, so only a new one may move the current step.
       if (update.currentStep && !reusedPhoto) state.currentStep = clampStep(update.currentStep);
+      // A merge can shorten the plan, so keep the current step inside it.
+      else state.currentStep = clampStep(state.currentStep);
       await reindex();
       return { look: { reason, ms: Date.now() - t0, ok: true, reusedPhoto }, answer: update.answer, highlights: update.highlights };
     };
     try {
       if (lastPhoto && reason !== 'manual') {
-        if (state.looks >= settings.maxLooks) return await outOfLooks();
         state.looks++;
         const reused = { ageSec: (Date.now() - lastPhoto.at) / 1000, takenAtStep: lastPhoto.step };
         const update = await deps.lookAgain(deps.sceneModel, lastPhoto.frame, { scene: state.scene, currentStep: state.currentStep, lookFor, question, reused });
         if (!update.needNewPhoto) return await apply(update, true);
         lookFor = update.newPhotoOf || lookFor;
       }
-      if (state.looks >= settings.maxLooks) return await outOfLooks();
+      if (photosSent >= settings.maxLooks) return await outOfLooks();
       if (reason !== 'manual') await say(lookFor !== question ? `Can you take a photo of ${lookFor}?` : 'Can you take a photo so I can check?');
       state.photoOf = lookFor;
       notify();
@@ -120,6 +124,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
       });
       keepPhoto(frame);
       state.looks++;
+      photosSent++;
       const update = await deps.lookAgain(deps.sceneModel, frame, { scene: state.scene, currentStep: state.currentStep, lookFor, question });
       return await apply(update, false);
     } catch (e) {
@@ -136,6 +141,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
       const frame = await deps.camera.capture();
       keepPhoto(frame);
       state.looks++;
+      photosSent++;
       state.scene = await deps.firstLook(deps.sceneModel, frame, g);
       state.currentStep = 1;
       await reindex();

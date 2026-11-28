@@ -68,8 +68,12 @@ export function parseJsonObject(text: string): Rec {
   throw new Error('The model reply was not valid JSON.');
 }
 
-/** Makes ids unique within the list; blank, malformed or duplicate ids get the next free number. */
-function uniquify<T extends { id: string }>(items: T[], prefix: string): T[] {
+/**
+ * Makes ids unique within the list; blank, malformed or duplicate ids get the next free number.
+ * `remap` (if given) records old id -> new id for the first item with each malformed id, so references to it
+ * (fastener.partId, step.partIds, step.fastenerIds) can follow the rename.
+ */
+function uniquify<T extends { id: string }>(items: T[], prefix: string, remap?: Map<string, string>): T[] {
   const used = new Set<string>();
   const re = new RegExp('^' + prefix + '(\\d+)$');
   const nums = items.map((i) => i.id.match(re)).filter((m): m is RegExpMatchArray => !!m).map((m) => Number(m[1]));
@@ -79,13 +83,14 @@ function uniquify<T extends { id: string }>(items: T[], prefix: string): T[] {
     if (!re.test(id) || used.has(id)) {
       while (used.has(prefix + next)) next++;
       id = prefix + next++;
+      if (remap && it.id && !re.test(it.id) && !remap.has(it.id)) remap.set(it.id, id);
     }
     used.add(id);
     return { ...it, id };
   });
 }
 
-function parseParts(raw: unknown): Part[] {
+function parseParts(raw: unknown, remap?: Map<string, string>): Part[] {
   const out: Part[] = [];
   for (const r of asArr(raw)) {
     if (!isRec(r)) continue;
@@ -93,10 +98,10 @@ function parseParts(raw: unknown): Part[] {
     if (!name) continue;
     out.push({ id: asStr(r.id), name, where: asStr(r.where), purpose: asStr(r.purpose) });
   }
-  return uniquify(out, 'p');
+  return uniquify(out, 'p', remap);
 }
 
-function parseFasteners(raw: unknown): Fastener[] {
+function parseFasteners(raw: unknown, remap?: Map<string, string>): Fastener[] {
   const out: Fastener[] = [];
   for (const r of asArr(raw)) {
     if (!isRec(r)) continue;
@@ -109,7 +114,7 @@ function parseFasteners(raw: unknown): Fastener[] {
     if (partId) f.partId = partId;
     out.push(f);
   }
-  return uniquify(out, 'f');
+  return uniquify(out, 'f', remap);
 }
 
 function parseSteps(raw: unknown): Step[] {
@@ -182,17 +187,22 @@ function newId(): string {
 
 export function parseSceneMap(text: string, goal: string): SceneMap {
   const o = parseJsonObject(text);
-  const parts = parseParts(o.parts);
-  const fasteners = parseFasteners(o.fasteners);
+  const partRemap = new Map<string, string>();
+  const fastRemap = new Map<string, string>();
+  const parts = parseParts(o.parts, partRemap);
+  const fasteners = parseFasteners(o.fasteners, fastRemap);
   const partIds = new Set(parts.map((p) => p.id));
   const fastenerIds = new Set(fasteners.map((f) => f.id));
-  for (const f of fasteners) if (f.partId && !partIds.has(f.partId)) delete f.partId;
+  for (const f of fasteners) {
+    if (f.partId) f.partId = partRemap.get(f.partId) ?? f.partId;
+    if (f.partId && !partIds.has(f.partId)) delete f.partId;
+  }
   const steps = parseSteps(o.steps).map((s) => ({
     ...s,
     // Step 1 is always the safety step: something the user does.
     ...(s.n === 1 ? { kind: 'action' as const } : {}),
-    partIds: s.partIds.filter((id) => partIds.has(id)),
-    fastenerIds: s.fastenerIds.filter((id) => fastenerIds.has(id)),
+    partIds: s.partIds.map((id) => partRemap.get(id) ?? id).filter((id) => partIds.has(id)),
+    fastenerIds: s.fastenerIds.map((id) => fastRemap.get(id) ?? id).filter((id) => fastenerIds.has(id)),
   }));
   return {
     id: newId(),

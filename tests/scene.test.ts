@@ -203,3 +203,23 @@ describe('step kinds and summary', () => {
     expect(map.steps.map((s) => s.kind)).toEqual(['action', 'action', 'testing', 'action']);
   });
 });
+
+describe('regressions (fix/ui-talk-bugs)', () => {
+  it('renamed ids keep their step and fastener links', () => {
+    const m = parseSceneMap(JSON.stringify({
+      parts: [{ id: 'ssd', name: 'SSD' }],
+      fasteners: [{ id: 'screw', type: 'Phillips screw', count: 1, partId: 'ssd' }],
+      steps: [{ n: 1, instruction: 'Unplug it' }, { n: 2, instruction: 'Undo the SSD screw', partIds: ['ssd'], fastenerIds: ['screw'] }],
+    }), 'g');
+    expect(m.parts[0].id).toBe('p1');
+    expect(m.fasteners[0].id).toBe('f1');
+    expect(m.fasteners[0].partId).toBe('p1');
+    expect(m.steps[1].partIds).toEqual(['p1']);
+    expect(m.steps[1].fastenerIds).toEqual(['f1']);
+  });
+
+  it('replaceStepsFrom with no steps keeps the plan', () => {
+    const m = mergeUpdate(S, emptyUpdate({ replaceStepsFrom: 3, steps: [] }));
+    expect(m.steps.length).toBe(S.steps.length);
+  });
+});

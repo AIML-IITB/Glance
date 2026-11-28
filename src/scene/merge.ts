@@ -45,7 +45,8 @@ export const mergeUpdate: MergeUpdateFn = (scene, update) => {
   }));
   let steps: Step[];
   const from = update.replaceStepsFrom;
-  if (from !== undefined && from >= 1) {
+  // An empty replacement would delete the rest of the plan; treat it as "no step changes".
+  if (from !== undefined && from >= 1 && newSteps.length) {
     steps = [...scene.steps.filter((s) => s.n < from), ...newSteps];
   } else {
     steps = [...scene.steps, ...newSteps];

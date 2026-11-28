@@ -46,7 +46,8 @@ Glance is a hands-free repair guide for the Firebase #BuildHybridAI hackathon (d
 - Location questions ("where is…", "which port…", or a Nano reply of kind `location`) trigger a look with reason `location`: Nano's spoken directions are skipped and the cloud answers in one line with highlights on the (reused) photo. If that look fails, Nano's directions are spoken instead. On the talk screen, highlight labels sit under their box.
 - Photo reuse: the session keeps the last photo in memory (`lastPhoto`). A look (except a camera press, reason `manual`) sends that photo again first, with `reused: { ageSec, takenAtStep }`; the cloud answers from it or returns `needNewPhoto` + `newPhotoOf`, and only then does Glance ask ("Can you take a photo of …?"). An earlier photo never moves the current step. Nano's need_look `say` is just "Let me check."
 - Photo requests: the session sets `state.photoOf` while it waits; the talk screen shows a card with Take photo / Skip. Skipping, or any step change, rejects with `PHOTO_SKIPPED` (no "sorry" line).
-- `lowScoreThreshold` default is 0.30 (Remote Config `low_score_threshold` overrides it).
+- Weak retrieval alone no longer triggers a look (`shouldLook`): Nano has the whole-job sheet, and off-topic questions wasted a cloud call. `lowScoreThreshold` (0.30, Remote Config `low_score_threshold`) is kept in settings but unused.
+- `maxLooks` (6) caps **new photos** only (first look included). Re-sending the last photo (highlights, "is this right?") is still a cloud call and counts in `state.looks`, but doesn't use up the cap.
 - Mics (loading, camera, talk) are `.mic-toggle`: off by default, tap to toggle; on = red, 1.22× and pulsing. The talk screen does not listen until the mic is tapped.
 - `src/ui/talk.ts`: the main screen.
   - Step pill, hero, transcript with karaoke.

@@ -11,8 +11,11 @@ export const shouldLook: ShouldLookFn = ({ reply, question, hits, lowScoreThresh
   if (reply.action === 'need_look') return { look: true, reason: 'model_asked' };
   if (USER_LOOK.test(question) || /^\s*look\b/i.test(question)) return { look: true, reason: 'user_asked' };
   if (reply.action === 'step_done') return { look: true, reason: 'step_done' };
-  const top = hits.length ? Math.max(...hits.map((h) => h.score)) : 0;
-  // Only a confident answer to a general question is allowed to skip a look when retrieval is weak.
-  if (top < lowScoreThreshold) return { look: true, reason: 'low_score' };
+  // No look for weak retrieval alone: Nano gets the whole-job sheet (buildSheet), so a low search score no longer
+  // means it lacks the facts, and off-topic questions ("what's the weather?") scored low and wasted a cloud call.
+  // Nano's need_look, the user's "is this right?", step done and location questions still look.
+  // `hits` and `lowScoreThreshold` stay in the fixed ShouldLookFn contract but are unused here.
+  void hits;
+  void lowScoreThreshold;
   return { look: false };
 };
