@@ -4,13 +4,14 @@ import { PHOTO_SKIPPED } from '../contracts';
 import type { GlanceSession } from '../guide/session';
 import type { Focus, Frame, Step, StepKind, Turn } from '../types';
 import { openCamera } from './camera-view';
-import { TINT, type Ctx, type Phase, type Who } from './ctx';
+import { SPEEDS, TINT, type Ctx, type Phase, type Who } from './ctx';
 import { $, el, leave, esc } from './dom';
 import { icon, KIND_ICON, KIND_WORD } from './icons';
 import { shotHtml } from './marks';
 import { declutter } from './labels';
 import { splitStepReading } from './step-text';
 import { localFocus, rememberMarks } from './local-focus';
+import { openSavings } from './savings';
 
 interface Line { who: Who; text: string; kind?: StepKind; step: number }
 
@@ -25,10 +26,9 @@ export interface TalkView {
   destroy(): void;
 }
 
-const SPEEDS = [0.67, 1, 1.25, 1.5, 2];
 const speedLabel = (s: number) => `${s}<small>×</small>`;
 
-export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void, onRestart: () => void): TalkView {
+export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void, onRestart: () => void, opts?: { resuming?: boolean }): TalkView {
   const st = session.state;
   const total = () => st.scene?.steps.length ?? 0;
   const stepOf = (n: number): Step | undefined => st.scene?.steps.find((s) => s.n === n);
@@ -84,6 +84,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   const cloudBtn = $v<HTMLButtonElement>('.cloud-btn');
   const backBtn = $v<HTMLButtonElement>('[data-act=back]');
   const pillBtn = $v<HTMLButtonElement>('[data-act=steps]');
+  const speedBtn = $v<HTMLButtonElement>('[data-act=speed]');
 
   // ---------- who is speaking: the tint ----------
   let who: Who = 'device';
@@ -104,14 +105,26 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     focusTurn = null;
     localShot = null;
     if (!turn) return;
-    if (turn.highlights?.length && turn.look?.ok) {
+    // A cloud answer about parts: its highlights, or (while the separate locate call re-boxes them) the photo with
+    // "Marking parts" and no boxes, so a wrongly named box never flashes up.
+    if (turn.look?.ok && (turn.highlights?.length || (turn.highlights && session.lastPhoto?.locating))) {
       focusTurn = turn;
-      if (ctx.frames.last) ctx.photoMarks = rememberMarks(ctx.photoMarks, ctx.frames.last, turn.highlights);
+      syncMarks();
       return;
     }
     if (turn.look || !turn.said || turn.source === 'rules' || !ctx.photoMarks) return;
     const part = localFocus(ctx.photoMarks.marks, turn.heard, turn.said);
     if (part) { focusTurn = turn; localShot = { frame: ctx.photoMarks.frame, marks: [part] }; }
+  }
+  /** The photo the cloud looked at last (the session's copy, else the last one taken). */
+  const cloudFrame = (): Frame | null => session.lastPhoto?.frame ?? ctx.frames.last;
+  /** Remembers the boxes found on the last photo (cloud highlights, plus the step parts the locate call boxed). */
+  function syncMarks() {
+    const frame = cloudFrame();
+    if (!frame || !focusTurn || localShot) return;
+    const extra = session.lastPhoto?.frame === frame && !session.lastPhoto.locating ? session.lastPhoto.marks : [];
+    const marks = [...(focusTurn.highlights ?? []), ...extra];
+    if (marks.length) ctx.photoMarks = rememberMarks(ctx.photoMarks, frame, marks);
   }
   function paintStep() {
     const n = st.currentStep;
@@ -132,19 +145,23 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         <button class="primary" type="button" data-act="camera">${icon('camera', 18)}Take photo</button></div></div>`;
       return;
     }
+    const frame = cloudFrame();
     const shot = focusTurn && focusTurn.step === n
-      ? (localShot ?? (focusTurn.highlights && ctx.frames.last ? { frame: ctx.frames.last, marks: focusTurn.highlights } : null))
+      ? (localShot ?? (focusTurn.highlights && frame ? { frame, marks: focusTurn.highlights } : null))
       : null;
     if (shot) {
       // The answer is about a part: show the photo whole with it boxed. Cloud highlights are blue pencil; a part
       // picked on this device (no cloud call) is marked in ink.
       const marks = shot.marks;
       const local = !!localShot;
-      const key = `marks|${focusTurn!.at}|${local}`;
+      const marking = !local && !marks.length && !!session.lastPhoto?.locating;
+      const key = `marks|${focusTurn!.at}|${local}|${marking}|${marks.map((m) => m.box.join(',')).join(';')}`;
       if (hero.dataset.key === key) return;
       hero.dataset.key = key;
-      const alt = `${local ? 'Your photo' : 'The photo the cloud looked at'}, with ${marks.map((m) => m.label).join(', ')} highlighted`;
-      hero.innerHTML = `<div class="shot-area hero-shot${local ? ' local' : ''} fadein">${shotHtml(shot.frame, alt, marks)}</div>`;
+      const alt = marking ? 'The photo the cloud looked at, parts being marked'
+        : `${local ? 'Your photo' : 'The photo the cloud looked at'}, with ${marks.map((m) => m.label).join(', ')} highlighted`;
+      const chip = marking ? `<span class="finding"><span class="spinfast">${icon('think', 16, 2.2)}</span><span class="shimmer">Marking parts</span></span>` : '';
+      hero.innerHTML = `<div class="shot-area hero-shot${local ? ' local' : ''} fadein">${shotHtml(shot.frame, alt, marks, chip)}</div>`;
       const layer = hero.querySelector<HTMLElement>('[data-el=marks]');
       if (layer) declutter(layer, { preferBelow: true });
       return;
@@ -167,7 +184,8 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     const out: Line[] = [];
     for (const t of st.turns) {
       if ((t.step ?? 1) !== step) continue;
-      if (t.heard && t.heard !== '(manual look)' && t.look?.reason !== 'start') out.push({ who: 'user', text: t.heard, step });
+      // "(manual look)", "(resumed)": not something the user said.
+      if (t.heard && !t.heard.startsWith('(') && t.look?.reason !== 'start') out.push({ who: 'user', text: t.heard, step });
       // The step card already shows this step: leave a trailing "Step N. <instruction>" out of the transcript.
       const said = t.said ? splitStepReading(t.said, stepOf(step)?.instruction).rest : '';
       if (said) out.push({ who: t.source === 'in_cloud' || t.look?.ok ? 'cloud' : 'device', text: said, kind: t.kind, step });
@@ -181,7 +199,8 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   // What the user just said, waiting for Retry or Confirm.
   let pending = '';
   // The first look may still be running when this screen opens: show it thinking until the intro speaks.
-  let waitingIntro = st.turns.length === 0;
+  // (A resumed session takes no photo: nothing to read.)
+  let waitingIntro = st.turns.length === 0 && !opts?.resuming;
   let thinking: Phase = waitingIntro ? 'look' : 'idle';
 
   function rowHtml(l: Line, size: number) {
@@ -350,6 +369,10 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     paintTranscript();
     interim = '';
     const turn = await session.ask(q);
+    // Voice commands are answered by plain code on this device: they count as local replies in the savings.
+    if (turn && turn.source === 'rules' && !turn.look) {
+      ctx.meter.addLocal({ kind: 'rules', inTok: Math.ceil(q.length / 4), outTok: Math.ceil(turn.said.length / 4), ms: turn.ms });
+    }
     setFocus(turn);
     paintAll();
   }
@@ -443,10 +466,14 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   let logLines: Line[] = [];
   function openLog() {
     logLines = allLines();
+    const sv = ctx.saved;
+    const saved = !sv ? '' : sv.cloud ? 'Progress saved (Firestore)' : sv.device ? 'Progress saved on this device' : 'Progress not saved';
+    const savedTitle = 'Text only: notes, step and conversation. Photos are never saved.' + (sv && sv.cloud === false ? ' Firestore save failed (check anonymous sign-in and the rules).' : '');
     const o = openOverlay(`<section class="dropdown glass" aria-label="Log"><div class="dd-head"><b>${icon('log', 18)}Log</b><span>
+      <button class="gbtn soft" type="button" data-act="savings" aria-label="Hybrid savings">${icon('cloud', 16)}</button>
       <button class="gbtn soft" type="button" data-act="fulllog" aria-label="Full screen log">${icon('expand', 16)}</button>
       <button class="gbtn soft" type="button" data-act="close-overlay" aria-label="Close log">${icon('close', 16)}</button></span></div>
-      <div class="dd-list">${logRows(logLines, false)}</div></section>`);
+      <div class="dd-list">${logRows(logLines, false)}</div>${saved ? `<p class="label log-saved" title="${esc(savedTitle)}">${esc(saved)}</p>` : ''}</section>`);
     const list = $(o, '.dd-list');
     list.scrollTop = list.scrollHeight;
   }
@@ -511,6 +538,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     switch (t.dataset.act) {
       case 'log': overlay ? closeOverlay() : openLog(); break;
       case 'fulllog': openFullLog(); break;
+      case 'savings': closeOverlay(); openSavings(ctx, view); break;
       case 'close-full': view.querySelector('.fullscreen')?.remove(); break;
       case 'steps': overlay ? closeOverlay() : openSteps(); break;
       case 'pick': {
@@ -600,8 +628,16 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
 
   const offUpdate = onSessionUpdate(() => paintAll());
   function paintAll() {
+    // A cloud highlight re-boxed by the locate call: remember the new boxes for the on-device highlight.
+    if (focusTurn && !localShot && !session.lastPhoto?.locating) syncMarks();
     paintStep();
     paintTranscript();
+    // "Slower" / "faster" voice commands change the speed too.
+    if (speedBtn.dataset.speed !== String(ctx.speaker.speed)) {
+      speedBtn.dataset.speed = String(ctx.speaker.speed);
+      speedBtn.innerHTML = speedLabel(ctx.speaker.speed);
+      speedBtn.setAttribute('aria-label', `Speech speed ${ctx.speaker.speed} times`);
+    }
   }
 
   ctx.root.append(view);

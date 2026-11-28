@@ -20,9 +20,13 @@ Built for the Firebase **#BuildHybridAI** hackathon with Firebase AI Logic's hyb
    - "Where is…?" questions come back as the photo with the part highlighted.
    - Questions about something you're showing ("is this right?") send the **last photo again** first.
    - Glance asks for a new photo, naming exactly what to photograph, only if the old one can't answer.
+   - Highlight boxes on a look again are re-checked by a small separate "find these named items" call (locate), which puts the box on the right part more often than the big look call.
 6. **Voice both ways.**
    - Speech in: Web Speech API, tap-to-toggle mic, with a Retry/Confirm pop-up before anything is sent.
    - Speech out: Kokoro-82M running on the device (`kokoro-js`), with word-by-word subtitles, a speed button (0.67×–2×) and a Skip button.
+   - Voice commands ("next", "back", "repeat", "where am I", "slower", "faster", "stop", "help") are handled by plain rules: instant, offline, no model.
+7. **Resume later.** Progress (goal, scene notes, step, conversation text) is saved to this browser, and to Firestore when anonymous sign-in and `firestore.rules` allow it. The start screen offers **Resume** or **Start fresh**. Photos are never saved.
+8. **Hybrid savings.** Every model call is metered (`src/ui/meter.ts`): real cloud tokens, upload size and time, against a cloud-only assistant that sends a photo with every reply. Open it from the log (cloud icon) or the finish screen.
 
 If Gemini Nano isn't available in the browser, Firebase's `PREFER_ON_DEVICE` mode uses the cloud model instead, and answers are labelled **Cloud**.
 
@@ -32,6 +36,7 @@ If Gemini Nano isn't available in the browser, Firebase's `PREFER_ON_DEVICE` mod
 - Guide questions are answered on the device when Gemini Nano is available.
 - The voice (Kokoro) runs on the device; spoken text never leaves it.
 - Photos go to the cloud model only for the first look, the part boxes, and the looks described above.
+- Saved sessions (for Resume) hold text only: the goal, the scene notes, the step and the conversation. Text saved to Firestore is visible to anyone with console access to the project.
 
 ## Requirements
 
@@ -87,11 +92,12 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 | `src/main.ts` | Wiring: models, voice, retrieval; phase tracking for the "thinking" UI |
 | `src/firebase.ts` | Firebase, App Check, Remote Config settings (models, `low_score_threshold`, `max_looks`) |
 | `src/scene/` | Cloud calls: first look, look again, find parts. Their schemas, prompts and parsing; merging updates |
-| `src/guide/session.ts` | The loop: start, ask, look (photo reuse), step moves, cloud mode |
-| `src/guide/guide.ts`, `prompt.ts`, `shouldLook.ts` | The on-device guide (Nano), its job sheet, and when to look |
+| `src/guide/session.ts` | The loop: start, ask, look (photo reuse, locate re-boxing), step moves, voice commands, restore, cloud mode |
+| `src/guide/guide.ts`, `prompt.ts`, `shouldLook.ts`, `commands.ts` | The on-device guide (Nano), its job sheet, when to look, and the rule-based voice commands |
+| `src/store.ts`, `firestore.rules` | Saved sessions (text only): this browser and Firestore `users/{uid}/sessions/{id}`. The rules are **not deployed** (the project is shared; merge first) |
 | `src/rag/` | Chunking the Scene Map, embeddings, BM25, retrieval |
 | `src/voice/` | Speech in (`listener.ts`; Android: `native-listener.ts`), Kokoro voice (`kokoro.ts`; Android: `native-speaker.ts`), word timing (`timing.ts`) |
-| `src/ui/` | Screens: `start`, `camera-view`, `loading`, `talk`, `finish`; `marks.ts` draws boxes on photos, `labels.ts` keeps their labels apart |
+| `src/ui/` | Screens: `start` (with Resume), `camera-view`, `loading`, `talk`, `finish`; `marks.ts` draws boxes on photos, `labels.ts` keeps their labels apart, `meter.ts` + `savings.ts` the hybrid savings |
 | `android/` | The Android app (Capacitor) |
 | `public/` | `index.html`, `app.css` (the "Workshop manual" design system: tokens, components), `icon.svg` (the Glance mark) |
 | `tests/` | Unit tests |

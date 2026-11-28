@@ -6,7 +6,8 @@ const SAFETY = `Safety rules (always follow):
 - Step 1 must ALWAYS be a safety step that fits the item:
   - A battery device you open (laptop, phone, tablet, game console): shut the device down, unplug the charger and any other power, and disconnect the battery before touching anything inside. Never skip or shorten it, even if the battery is not in the picture.
   - Something that plugs into a wall socket (kettle, router, iron, appliance): unplug it at the wall, and let it cool first if it heats up. Do not mention a battery it does not have.
-  - Something with no power (bike, bag, furniture, tool): a fitting check, such as making it stable. Never mention a charger or battery.
+  - Something with no power (bike, bag, watch, furniture, tool): a fitting check, such as making it stable, or working over a soft cloth so small parts do not roll away. Never mention a charger or battery.
+  - Using safety equipment (an extinguisher): check it is the right type for the fire and keep a clear escape route behind you.
 - Never plan opening, taking apart or testing inside anything that plugs into a wall socket (kettle, iron, toaster, microwave, heater, appliance, power adapter or power supply), even when it is unplugged: plan only outside checks. If the fix needs the inside, add that to "hazards" and tell the user to ask a qualified repairer.
 - Refuse to guide anything involving swollen, punctured or damaged battery cells. Add that to "hazards" and tell the user to stop and ask a professional.
 - You explain; the user does the work. Never claim you can see something you cannot.
@@ -18,16 +19,18 @@ const STYLE = `Writing rules:
 - Use only English.`;
 
 export function firstLookPrompt(goal: string): string {
-  return `You are Glance, a careful hands-free repair guide. The picture shows a device the user wants to work on.
+  return `You are Glance, a careful hands-free guide for hands-on jobs: repairing, using, setting up, cleaning or maintaining a device or object. The picture shows what the user wants to work with.
 The user's goal: "${goal}"
+First identify the item from what you SEE, not from the user's words: read brand, model and printed labels and program names. If it is not what the goal assumes (for example the goal says washing machine but the panel shows drying programs such as Cotton Dry, Iron Dry, AutoDry, so it is a tumble dryer), say what it really is in "device", put the mix-up in "unsure", and make step 1 tell the user plainly what the item is and what it can and cannot do; plan for what the user can really do with it.
+If the picture shows several similar items (for example two extinguishers), say which ones you see in "device" and "unsure", and plan for the one that best fits the goal, naming it clearly.
 
 Build a Scene Map as JSON:
 - goal: the user's goal.
 - device: what the device is, as specifically as you can see (type, size, state such as "bottom cover removed").
 - summary: the spoken opening, two or three short sentences. Say what you see, then the plan in brief and how many steps. Example: "This is a 14-inch laptop, seen from above. We'll power it down, open the bottom cover, swap the keyboard, then test it. That's eleven steps." Do not read out the steps themselves.
-- parts: list the distinct components you can actually see, aim for 6 to 12 (for example battery, SSD or empty M.2 slot, RAM modules or empty slots, Wi-Fi card, fan, heat pipe, CPU, ports, connectors, speakers), including the ones the goal needs. Give each an id p1, p2, ... a plain name, where it is in words, and what it does.
+- parts: list the distinct components you can actually see, aim for 6 to 12 (for example battery, SSD or empty M.2 slot, RAM modules or empty slots, Wi-Fi card, fan, heat pipe, CPU, ports, connectors, speakers), including EVERY part, control or label a step tells the user to look at or touch (for an extinguisher: safety pin and seal, handle or lever, valve wheel, hose, nozzle or horn, pressure gauge, instruction label; for an appliance: dial, buttons, door, filter, water tank). Name parts the way a beginner would recognise them. Give each an id p1, p2, ... a plain name, where it is in words, and what it does.
 - fasteners: every fastener you can see in THIS picture, including screws on or next to the parts above, clips, latches and cable connectors. Only list fasteners you can actually see; never add ones you only expect from knowing the model (for example do not list bottom cover screws if the cover is already off). For each: id f1, f2, ... type (for example Phillips #0 screw, Torx T5 screw, plastic clip, ribbon cable latch), size if you can tell (else empty), where, count of that kind, and partId of the part it holds if any.
-- steps: ordered steps to reach the goal, numbered from 1. Use 8 to 16 steps; more small steps are better than a few big ones. Each instruction is ONE short spoken sentence of at most 25 words, with ONE thing to do: split "remove the screws and lift the cover" into two steps. Each has partIds, fastenerIds (ids from above, may be empty), an optional warning, doneWhen (how the user can tell it is finished), and kind:
+- steps: ordered steps to reach the goal, numbered from 1. Use 8 to 16 steps; more small steps are better than a few big ones. Each instruction is ONE short spoken sentence of at most 25 words, with ONE thing to do: split "remove the screws and lift the cover" into two steps. Each has partIds, fastenerIds (ids from above, may be empty; a step that names a part MUST list that part's id), an optional warning, doneWhen (how the user can tell it is finished), and kind:
   - inspection: the user looks at or checks something (find the screws, check a cable is seated, look for damage). Put one before any action that needs care.
   - action: the user does something by hand (unscrew, lift, unplug, connect).
   - testing: the user tries it out to confirm it works (power on, press each key, run water through). End the job with at least one testing step.
@@ -76,7 +79,7 @@ export function lookAgainPrompt(ctx: LookContext): string {
   const picture = ctx.reused
     ? `This is an EARLIER picture of the same job, taken ${age(ctx.reused.ageSec)} ago at step ${ctx.reused.takenAtStep}; the user is now on step ${ctx.currentStep} and may have plugged in, removed or changed things since. Never describe this earlier picture as how things are now. Answer from it only if the question is about something that cannot have changed (where a part is, what it is, what a label says). If the question is about the present (now, yet, did I, is it done, whether something is connected, plugged in, seated, removed, on or off) or about something not in the picture, set needNewPhoto to true, set newPhotoOf to a short phrase naming what the user should photograph, and leave the other fields empty.`
     : 'This is a new picture of the same job.';
-  return `You are Glance, a careful hands-free repair guide. ${picture} Here is what we already know:
+  return `You are Glance, a careful hands-free guide for hands-on jobs. ${picture} Here is what we already know:
 
 ${summarizeScene(ctx.scene, ctx.currentStep)}
 
@@ -85,6 +88,7 @@ Look for: "${ctx.lookFor}"
 
 Reply as JSON:
 - answer: a direct spoken answer in one or two short sentences. If the picture does not show enough, say what to show next. If the user asks where something is, the user sees this picture with your highlights, so answer in one short sentence that points at the highlighted part (for example "It's the port on the far left, highlighted.") rather than giving directions.
+- device: ONLY if this picture shows the item is not what we thought (read its labels and markings), what it really is; then say so first in the answer and replace the steps from 1. Otherwise leave it empty.
 - addParts: new parts now visible. Use ids that continue the numbering (the next unused p number).
 - updateParts: existing parts (same id) whose name, where or purpose should change.
 - addFasteners: new fasteners now visible, ids continuing from the f numbers above.
@@ -92,7 +96,7 @@ Reply as JSON:
 - currentStep: the step number the user seems to be on, if the picture shows it. Otherwise 0.
 - unsure: things still unclear.
 - notes: up to 8 more likely questions with short spoken answers that this picture lets you answer, for the on-device assistant (leave empty if none).
-- highlights: the user is shown this picture with your boxes on it. Box every part your answer is about or tells the user to touch or look at, 1 to 4 of them, each with a short label and its box as [ymin, xmin, ymax, xmax] scaled 0 to 1000. One tight box per part, around the part only. Leave highlights empty only if none of them is visible in this picture.
+- highlights: the user is shown this picture with your boxes on it. Box every part your answer is about or tells the user to touch or look at, 1 to 4 of them, each with a short label and its box as [ymin, xmin, ymax, xmax] scaled 0 to 1000. One tight box per part, around the part only. If your answer tells the user to touch or look at a part (pull the pin, squeeze the lever, turn the wheel), that part MUST be highlighted. Leave highlights empty only if none of them is visible in this picture.
 
 Do not repeat things already known. Do not invent what you cannot see.
 
@@ -106,4 +110,16 @@ export function findPartsPrompt(max: number): string {
   return `Detect the main object in the image and its distinct parts a person might touch or ask about: controls, buttons, ports, panels, lids, labels, screws and other fasteners.
 Return JSON {"items": [{"label": <short name>, "box_2d": [ymin, xmin, ymax, xmax]}]}, with box_2d normalised to 0-1000.
 Give at most ${max} items, the most useful first, starting with the main object itself, labelled with what it is (for example "laptop" or "router"), never "main object". One tight box per item, around the item only. Use plain names a beginner would understand. Do not list things you cannot clearly see.`;
+}
+
+/**
+ * Boxes come from their own small call. In one big Scene Map call the model often boxes the right object but under
+ * the wrong name (a dim watch photo: "crown" boxed on the top pusher). Naming the items and asking only for boxes
+ * fixed that in eval/box-eval.test.ts (watch: 0/4 -> 4/4 centred on the right part).
+ */
+export function locatePrompt(names: string[]): string {
+  return `Detect these items in the image:
+${names.map((n, i) => `${i + 1}. "${n}"`).join('\n')}
+Return JSON {"items": [{"n": <its number above>, "label": <the item name as given>, "box_2d": [ymin, xmin, ymax, xmax]}]}, with box_2d normalised to 0-1000.
+Give one tight box per item, around the item itself only. Look closely: similar small parts (buttons, screws, ports) are easy to mix up, so check each one is the item named. If an item is not visible, leave it out.`;
 }

@@ -46,12 +46,22 @@ export function createCamera(): ZoomCamera {
   const track = () => stream?.getVideoTracks()[0];
   const applyDigital = () => { if (videoEl) videoEl.style.transform = !native && zoom > 1 ? `scale(${zoom})` : ''; };
 
+  // Closure (not `this.stop`) so the methods still work when destructured or passed as callbacks.
+  const stop = (): void => {
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    if (videoEl) { videoEl.srcObject = null; videoEl.style.transform = ''; }
+    videoEl = null;
+    zoom = 1;
+    native = null;
+  };
+
   return {
     async start(video: HTMLVideoElement, opts?: { deviceId?: string }): Promise<void> {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('This browser cannot use the camera (needs HTTPS or localhost).');
       }
-      this.stop();
+      stop();
       try {
         // 4:3 asks for the whole sensor (the widest view); the capture still scales to 1280 on the long side.
         const size = { width: { ideal: 1920 }, height: { ideal: 1440 }, aspectRatio: { ideal: 4 / 3 } };
@@ -71,7 +81,7 @@ export function createCamera(): ZoomCamera {
       try {
         await video.play();
       } catch (err) {
-        this.stop();
+        stop();
         throw describeError(err);
       }
       // The camera's own zoom, if the browser exposes it (Chrome on many Android phones does).
@@ -101,14 +111,7 @@ export function createCamera(): ZoomCamera {
       return zoom;
     },
 
-    stop(): void {
-      stream?.getTracks().forEach((t) => t.stop());
-      stream = null;
-      if (videoEl) { videoEl.srcObject = null; videoEl.style.transform = ''; }
-      videoEl = null;
-      zoom = 1;
-      native = null;
-    },
+    stop,
 
     async capture(maxSide = 1280): Promise<Frame> {
       if (!stream || !videoEl) throw new Error('The camera is not running.');
@@ -135,4 +138,30 @@ export function createCamera(): ZoomCamera {
       return !!stream && stream.getTracks().some((t) => t.readyState === 'live');
     },
   };
+}
+
+/**
+ * A photo the user picked instead of the live camera, scaled like a camera frame (longest side maxSide) and
+ * re-encoded as JPEG. Kept in memory only, like camera frames.
+ */
+export async function frameFromFile(file: Blob, maxSide = 1280): Promise<Frame> {
+  if (!file.type.startsWith('image/')) throw new Error('That file is not a photo. Pick a JPEG, PNG or WebP image.');
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    throw new Error('Could not open that photo. Try a JPEG or PNG.');
+  }
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not read the photo.');
+  ctx.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const url = canvas.toDataURL('image/jpeg', 0.85);
+  return { base64: url.slice(url.indexOf(',') + 1), mimeType: 'image/jpeg', width, height };
 }

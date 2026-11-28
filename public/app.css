@@ -544,6 +544,34 @@ svg { display: block; }
   .finish-mid { left: 64px; right: 50%; } .finish-actions { left: 64px; right: auto; width: 520px; bottom: 48px; } .finish-top { left: 64px; right: 64px; top: 32px; }
 }
 
+/* ---------- 11b. Resume, hybrid savings, save status (ported from Apratim's branch) ---------- */
+/* Continue card on the start screen: a ruled entry above Start. */
+.resume { display: grid; gap: var(--s3); padding: var(--s3) 0; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); }
+.resume-t { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.resume-t b { font-weight: 600; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resume-t .d { color: var(--text-2); font-size: var(--fs-small); }
+.resume .row { display: flex; gap: var(--s2); }
+.resume .row .secondary { flex: 1; height: 44px; }
+.resume .resume-go { border-color: var(--ink); }
+@media (min-width: 960px) and (min-height: 640px) { .start-actions .resume { grid-column: 1 / -1; grid-template-columns: 1fr auto; align-items: center; } .resume .row .secondary { flex: none; padding: 0 var(--s5); } }
+/* Hybrid savings sheet: headline numbers (2 x 2) and a ruled comparison table. */
+.savings .sv-kick { margin: 0; }
+.sv-body { gap: var(--s5); padding-bottom: var(--s6); }
+.stats.sv-bigs { grid-template-columns: repeat(2, 1fr); margin-top: var(--s2); }
+.stats.sv-bigs > span { padding: var(--s3) var(--s3) var(--s3) 0; border-bottom: 1px solid var(--line); }
+.stats.sv-bigs > span:nth-child(2n) { border-right: 0; padding-left: var(--s3); }
+.stats.sv-bigs > span:nth-child(2n+1) { padding-left: 0; }
+@media (min-width: 720px) { .stats.sv-bigs { grid-template-columns: repeat(4, 1fr); } .stats.sv-bigs > span:nth-child(2n) { border-right: 1px solid var(--line); } .stats.sv-bigs > span:last-child { border-right: 0; } .stats.sv-bigs > span + span { padding-left: var(--s3); } }
+.sv-table { width: 100%; border-collapse: collapse; font-size: var(--fs-small); }
+.sv-table th, .sv-table td { padding: 10px var(--s2) 10px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.sv-table thead th { font: 500 var(--fs-label)/1.2 var(--mono); letter-spacing: var(--track-label); text-transform: uppercase; color: var(--muted); border-bottom-color: var(--ink); }
+.sv-table tbody th { font-weight: 500; color: var(--text-2); }
+.sv-table td { font-family: var(--mono); color: var(--ink); }
+.sv-table td:nth-child(3) { color: var(--muted); }
+.sv-foot { margin: 0; font-size: var(--fs-small); line-height: 1.5; color: var(--muted); max-width: 70ch; }
+/* Where the progress was saved, under the log. */
+.log-saved { margin: 0; padding: var(--s2) var(--s3) var(--s1); color: var(--muted); }
+
 /* ---------- 12. Setup / errors ---------- */
 .setup { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--s5); padding: var(--s8); }
 .setup h1 { margin: 0; font: 600 var(--fs-h3)/1.2 var(--sans); letter-spacing: -.02em; }

@@ -1,5 +1,6 @@
 // Screen flow: capture -> first look (loading) -> talking -> finish.
 import type { GlanceSession } from '../guide/session';
+import type { SavedSession } from '../store';
 import type { Frame } from '../types';
 import { openCamera, type CameraView } from './camera-view';
 import type { Ctx } from './ctx';
@@ -57,10 +58,10 @@ export function startApp(ctx: Ctx) {
     }).catch(() => undefined);
   }
 
-  function toTalk() {
+  function toTalk(opts?: { resuming?: boolean }) {
     loading?.destroy();
     loading = null;
-    talk = showTalk(ctx, session, toFinish, capture);
+    talk = showTalk(ctx, session, toFinish, capture, opts);
     current.talk = talk;
   }
 
@@ -78,6 +79,17 @@ export function startApp(ctx: Ctx) {
     talk?.setHidden(false);
   }
 
+  /** Continues a saved session: straight to the talk screen, no photo (the next look asks for one). */
+  function resume(saved: SavedSession) {
+    clear();
+    ctx.root.replaceChildren();
+    ctx.frames.clear();
+    ctx.photoMarks = null;
+    session = ctx.newSession();
+    session.restore(saved).catch((e) => console.warn('Glance: resume failed', e));
+    toTalk({ resuming: true });
+  }
+
   // First launch shows the start screen; "start over" later goes straight to the camera (capture).
-  const start = showStart(ctx, () => { start.destroy(); capture(); });
+  const start = showStart(ctx, () => { start.destroy(); capture(); }, (saved) => { start.destroy(); resume(saved); });
 }

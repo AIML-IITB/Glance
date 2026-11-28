@@ -3,6 +3,7 @@ import type { GlanceSession } from '../guide/session';
 import type { Ctx } from './ctx';
 import { $, el, leave } from './dom';
 import { icon } from './icons';
+import { openSavings } from './savings';
 
 export interface FinishView { el: HTMLElement; destroy(): void }
 
@@ -40,7 +41,8 @@ export function showFinish(ctx: Ctx, session: GlanceSession, onNotYet: (text?: s
         <span><span class="dots">${dots}</span><small>Cloud looks</small></span>
         <span><b>${onDevice}</b><small>Answers on device</small></span>
       </div>`;
-    actions.innerHTML = `<button class="primary" type="button" data-act="new">New repair</button>`;
+    actions.innerHTML = `<button class="secondary" type="button" data-act="savings">${icon('cloud', 18)}Hybrid savings</button>
+      <button class="primary" type="button" data-act="new">New repair</button>`;
   }
   function notYet() {
     msg.innerHTML = `<h1 class="fadein">OK. <span class="q">What's left?</span></h1>`;
@@ -59,6 +61,7 @@ export function showFinish(ctx: Ctx, session: GlanceSession, onNotYet: (text?: s
     if (act === 'no') notYet();
     if (act === 'photo') onPhoto();
     if (act === 'new') onNew();
+    if (act === 'savings') openSavings(ctx, view);
   });
 
   ctx.root.append(view);

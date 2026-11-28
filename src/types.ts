@@ -1,6 +1,7 @@
 // Shared contracts for Glance. Every module builds against these types.
 // The cloud model LOOKS (a camera frame -> Scene Map / Scene Update). The on-device model TALKS (every turn).
-// Frames are sent only when the user starts or code decides to look again; they are never stored.
+// Frames are sent only when the user starts, sends a photo, or takes one Glance asked for; they are never stored.
+// Only the latest frame is kept in memory (to re-send it, and to show it with boxes on the talk screen).
 
 // ---------- Scene Map (made in the cloud from one frame + the user's goal) ----------
 
@@ -13,7 +14,13 @@ export interface Part {
   where: string;
   /** What it does, one line. */
   purpose: string;
+  /** Optional: where it is in the photo it was seen in, [ymin, xmin, ymax, xmax], each 0..1000. Parsed if the model
+   * gives it; the schemas don't ask for it (boxes come from findParts, highlights and the locate call). */
+  box?: Box;
 }
+
+/** Bounding box in Gemini's convention: [ymin, xmin, ymax, xmax], normalised to 0..1000. */
+export type Box = [number, number, number, number];
 
 export interface Fastener {
   /** "f1", "f2", … */
@@ -26,6 +33,8 @@ export interface Fastener {
   count: number;
   /** Part it holds, if any. */
   partId?: string;
+  /** Where it is in the photo it was seen in: [ymin, xmin, ymax, xmax], each 0..1000. */
+  box?: Box;
 }
 
 /** What kind of task a step (or a spoken answer) is; the UI shows one icon per kind. */
@@ -90,6 +99,10 @@ export interface SceneUpdate {
   /** For a reused (earlier) photo: it can't answer this, so a new photo is needed, of `newPhotoOf`. */
   needNewPhoto?: boolean;
   newPhotoOf?: string;
+  /** Ids of parts/fasteners the answer is about (optional; the UI uses `highlights`). */
+  focus?: string[];
+  /** Optional: set only when a new photo shows the item is not what the first look thought. */
+  device?: string;
 }
 
 export interface Focus {

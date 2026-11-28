@@ -3,9 +3,10 @@ import type {
   Camera, ChunkSceneFn, FirstLookFn, GuideFn, LookAgainFn, MergeUpdateFn, ModelLike, Retriever, ShouldLookFn, Speaker,
 } from '../contracts';
 import { PHOTO_SKIPPED } from '../contracts';
+import { HELP_TEXT, parseCommand, type Command } from './commands';
 import { buildSheet } from './prompt';
 import { needsFreshPhoto } from './shouldLook';
-import type { Focus, Frame, GuideReply, Hit, LookReason, SceneMap, SceneUpdate, Session, Step, Turn } from '../types';
+import type { Box, Focus, Frame, GuideReply, Hit, LookReason, SceneMap, SceneUpdate, Session, Step, Turn } from '../types';
 
 export interface SessionDeps {
   camera: Camera;
@@ -23,12 +24,51 @@ export interface SessionDeps {
   speaker: Speaker;
   settings: { lowScoreThreshold: number; maxLooks: number };
   onUpdate?: (session: Session) => void;
+  /** Optional speech-rate control for the "slower" / "faster" voice commands. */
+  voice?: { slower(): void; faster(): void };
+  /**
+   * Optional separate "find these named items" call that re-boxes a look's highlights (from Apratim's branch: the big
+   * look call can box the right object under the wrong name). Runs in the background after the look, so the spoken
+   * answer is not delayed. Without it, or if it fails, the look's own highlight boxes are used.
+   */
+  locate?: (frame: Frame, items: { id: string; name: string; where?: string }[]) => Promise<Record<string, Box>>;
+}
+
+/** A saved session (text only, never photos), as kept by src/store.ts. */
+export interface RestoredSession {
+  id: string;
+  goal: string;
+  scene: SceneMap;
+  currentStep: number;
+  turns: Turn[];
+  looks: number;
+  startedAt: number;
+}
+
+/** The last photo the cloud saw (memory only, replaced by the next one). */
+export interface LastPhoto {
+  frame: Frame;
+  at: number;
+  /** The step the user was on when it was taken. */
+  step: number;
+  /** Parts of the current and next step, boxed on this photo by the locate call (for the on-device highlight). */
+  marks: Focus[];
+  /** True while the locate call is still boxing this photo. */
+  locating: boolean;
 }
 
 export interface GlanceSession {
   readonly state: Session;
+  /** The goal the session was started (or restored) with. */
+  readonly goal: string;
+  /** The last photo the cloud saw, or null (before the first look, or after a restore). */
+  readonly lastPhoto: LastPhoto | null;
+  /** Resolves when the locate call for the latest look is done (tests and the UI). */
+  whenBoxed(): Promise<void>;
   /** First look. With speak: false the intro is only recorded (the UI says it once its screen is showing). */
   start(goal: string, opts?: { speak?: boolean }): Promise<void>;
+  /** Continues a saved session: no photo is taken; the saved notes are re-indexed on the device. */
+  restore(saved: RestoredSession): Promise<void>;
   ask(text: string): Promise<Turn | null>;
   lookNow(): Promise<Turn | null>;
   nextStep(): Promise<void>;
@@ -61,7 +101,10 @@ export function createSession(deps: SessionDeps): GlanceSession {
     queue = run.catch(() => undefined);
     return run;
   };
+  // The last thing Glance said, for the "repeat" command.
+  let lastSaid = '';
   const say = async (t: string) => {
+    if (t.trim()) lastSaid = t;
     try {
       await deps.speaker.say(t);
     } catch {
@@ -81,31 +124,75 @@ export function createSession(deps: SessionDeps): GlanceSession {
   }
 
   // The last photo the cloud saw, kept in memory only, so a later question can reuse it.
-  let lastPhoto: { frame: Frame; at: number; step: number } | null = null;
+  let lastPhoto: LastPhoto | null = null;
+  let boxing: Promise<void> = Promise.resolve();
   // New photos sent this session (first look included). maxLooks caps these; re-sending the last photo
   // (highlights, "is this right?") is still a cloud call and is counted in state.looks, but doesn't use up the cap.
   let photosSent = 0;
-  const keepPhoto = (frame: Frame) => { lastPhoto = { frame, at: Date.now(), step: state.currentStep }; };
+  const keepPhoto = (frame: Frame): LastPhoto => {
+    lastPhoto = { frame, at: Date.now(), step: state.currentStep, marks: [], locating: false };
+    return lastPhoto;
+  };
+
+  /**
+   * Re-boxes a look's highlights with the separate locate call, in the background, and also boxes the parts of the
+   * current and next step by their known names (so "what do I pull out first?" can light up the safety pin after an
+   * on-device answer). While it runs, `turn.highlights` is empty, so a wrongly named box never flashes up; if the call
+   * fails, the look's own boxes are put back.
+   */
+  function boxTurn(turn: Turn, photo: LastPhoto, highlights: Focus[]) {
+    if (!deps.locate || !state.scene) return;
+    const scene = state.scene;
+    const near = scene.steps.filter((x) => x.n === state.currentStep || x.n === state.currentStep + 1);
+    const nearItems = [
+      ...scene.parts.filter((p) => near.some((x) => x.partIds.includes(p.id))),
+      ...scene.fasteners.filter((f) => near.some((x) => x.fastenerIds.includes(f.id))).map((f) => ({ id: f.id, name: f.type, where: f.where })),
+    ];
+    const items: { id: string; name: string; where?: string }[] = highlights.map((h, i) => ({ id: `h${i}`, name: h.label }));
+    // A step part the highlights already name is not asked for twice.
+    const named = new Set(items.map((i) => i.name.toLowerCase()));
+    for (const p of nearItems) {
+      if (named.has(p.name.toLowerCase())) continue;
+      items.push({ id: p.id, name: p.name, where: p.where });
+    }
+    if (!items.length) return;
+    const wanted = items.slice(0, 20);
+    turn.highlights = highlights.length ? [] : undefined;
+    photo.locating = true;
+    boxing = deps.locate(photo.frame, wanted)
+      .then((found) => {
+        const fresh = highlights.flatMap((h, i) => (found[`h${i}`] ? [{ label: h.label, box: found[`h${i}`] }] : []));
+        turn.highlights = fresh.length ? fresh : undefined;
+        photo.marks = wanted.filter((i) => !/^h\d+$/.test(i.id) && found[i.id]).map((i) => ({ label: i.name, box: found[i.id] }));
+      })
+      .catch(() => {
+        turn.highlights = highlights.length ? highlights : undefined;
+      })
+      .finally(() => {
+        photo.locating = false;
+        notify();
+      });
+  }
 
   /**
    * One look at the scene. Unless the user pressed the camera ('manual'), the last photo is tried first;
    * a new one is asked for only when the cloud says that photo can't answer.
    */
-  async function doLook(reason: LookReason, lookFor: string, question: string): Promise<{ look: NonNullable<Turn['look']>; answer?: string; highlights?: Focus[] }> {
+  async function doLook(reason: LookReason, lookFor: string, question: string): Promise<{ look: NonNullable<Turn['look']>; answer?: string; highlights?: Focus[]; photo?: LastPhoto }> {
     if (!state.scene) return { look: { reason, ms: 0, ok: false } };
     const t0 = Date.now();
     const outOfLooks = async () => {
       await say("I can't look again this session, so I'll go by what I already know.");
       return { look: { reason, ms: Date.now() - t0, ok: false } };
     };
-    const apply = async (update: SceneUpdate, reusedPhoto: boolean) => {
+    const apply = async (update: SceneUpdate, reusedPhoto: boolean, photo: LastPhoto) => {
       state.scene = deps.mergeUpdate(state.scene!, update);
       // An earlier photo shows the past, so only a new one may move the current step.
       if (update.currentStep && !reusedPhoto) state.currentStep = clampStep(update.currentStep);
       // A merge can shorten the plan, so keep the current step inside it.
       else state.currentStep = clampStep(state.currentStep);
       await reindex();
-      return { look: { reason, ms: Date.now() - t0, ok: true, reusedPhoto }, answer: update.answer, highlights: update.highlights };
+      return { look: { reason, ms: Date.now() - t0, ok: true, reusedPhoto }, answer: update.answer, highlights: update.highlights, photo };
     };
     try {
       // The old photo can't show what the user just did: a question about how things are now goes straight to a new
@@ -114,9 +201,10 @@ export function createSession(deps: SessionDeps): GlanceSession {
       const fresh = needsFreshPhoto(question);
       if (lastPhoto && reason !== 'manual' && !fresh) {
         state.looks++;
-        const reused = { ageSec: (Date.now() - lastPhoto.at) / 1000, takenAtStep: lastPhoto.step };
-        const update = await deps.lookAgain(deps.sceneModel, lastPhoto.frame, { scene: state.scene, currentStep: state.currentStep, lookFor, question, reused });
-        if (!update.needNewPhoto) return await apply(update, true);
+        const photo = lastPhoto;
+        const reused = { ageSec: (Date.now() - photo.at) / 1000, takenAtStep: photo.step };
+        const update = await deps.lookAgain(deps.sceneModel, photo.frame, { scene: state.scene, currentStep: state.currentStep, lookFor, question, reused });
+        if (!update.needNewPhoto) return await apply(update, true, photo);
         lookFor = update.newPhotoOf || lookFor;
       }
       if (photosSent >= settings.maxLooks) return await outOfLooks();
@@ -127,11 +215,11 @@ export function createSession(deps: SessionDeps): GlanceSession {
         state.photoOf = undefined;
         notify();
       });
-      keepPhoto(frame);
+      const photo = keepPhoto(frame);
       state.looks++;
       photosSent++;
       const update = await deps.lookAgain(deps.sceneModel, frame, { scene: state.scene, currentStep: state.currentStep, lookFor, question });
-      return await apply(update, false);
+      return await apply(update, false, photo);
     } catch (e) {
       // A skipped photo is the user's choice (they moved on); only a real failure is announced.
       if ((e as Error)?.message !== PHOTO_SKIPPED) await say("Sorry, I couldn't take a look just now. Let's carry on with what I know.");
@@ -165,9 +253,34 @@ export function createSession(deps: SessionDeps): GlanceSession {
     if (speak) await say(said);
   }
 
+  async function restore(saved: RestoredSession) {
+    goal = saved.goal;
+    state.id = saved.id;
+    state.scene = saved.scene;
+    state.turns = [...saved.turns];
+    state.looks = saved.looks;
+    state.startedAt = saved.startedAt;
+    state.currentStep = clampStep(saved.currentStep);
+    state.photoOf = undefined;
+    // Photos are never saved, so the next look asks for a new one. The new-photo cap is per visit.
+    lastPhoto = null;
+    photosSent = 0;
+    notify(); // show the saved step while the notes are re-indexed
+    await reindex();
+    const total = saved.scene.steps.length;
+    const s = stepOf(saved.scene, state.currentStep);
+    const said = `Welcome back. You're on step ${state.currentStep} of ${total}. ${s?.instruction ?? ''}`.trim();
+    state.turns.push({ at: Date.now(), heard: '(resumed)', said, action: 'answer', source: 'rules', chunkIds: [], ms: 0, step: state.currentStep, kind: s?.kind });
+    notify();
+    await say(said);
+  }
+
   async function runAsk(text: string): Promise<Turn | null> {
     const q = text.trim();
     if (!q || !state.scene) return null;
+    // Short whole-sentence voice commands ("next", "repeat", "slower") are handled by rules: instant, offline, no model.
+    const cmd = parseCommand(q);
+    if (cmd) return runCommand(cmd, q);
     const t0 = Date.now();
     let hits: Hit[] = [];
     try {
@@ -212,6 +325,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
       // If the look moved the job to another step, the answer belongs with it (that is where it is shown).
       turn.step = state.currentStep;
       if (r.highlights) turn.highlights = r.highlights;
+      if (r.photo) boxTurn(turn, r.photo, r.highlights ?? []);
       if (r.answer) {
         turn.said = `${turn.said} ${r.answer}`.trim();
         notify();
@@ -223,6 +337,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
         await say(reply.say);
       }
     }
+    if (turn.said) lastSaid = turn.said; // "repeat" says the whole reply
     turn.ms = Date.now() - t0;
     notify();
     return turn;
@@ -231,13 +346,59 @@ export function createSession(deps: SessionDeps): GlanceSession {
   async function runLookNow(): Promise<Turn | null> {
     if (!state.scene) return null;
     const t0 = Date.now();
-    const q = 'Look at what is in front of the camera now.';
-    const r = await doLook('manual', 'what the user is doing now and whether the current step is done', q);
+    // The photo goes with the user's last question if they just asked one (from Apratim's live run: "is this even a
+    // washing machine?", then a photo), so the cloud checks what they actually wanted to know.
+    const last = [...state.turns].reverse().find((t) => t.heard && !t.heard.startsWith('(') && t.look?.reason !== 'start');
+    const recentQ = last && last.source !== 'rules' && Date.now() - last.at < 3 * 60_000 ? last.heard : '';
+    const q = recentQ || 'Look at what is in front of the camera now.';
+    const lookFor = recentQ
+      ? `${recentQ} (also check what the user is showing now and whether the current step is done)`
+      : 'what the user is doing now and whether the current step is done';
+    const r = await doLook('manual', lookFor, q);
     const said = r.answer ?? '';
     const turn: Turn = { at: t0, heard: '(manual look)', said, action: 'need_look', source: 'rules', chunkIds: [], look: r.look, ms: Date.now() - t0, step: state.currentStep, kind: 'inspection', highlights: r.highlights };
     state.turns.push(turn);
+    if (r.photo) boxTurn(turn, r.photo, r.highlights ?? []);
     notify();
     if (r.answer) await say(r.answer);
+    return turn;
+  }
+
+  /** Voice commands: rules only, no model, no network. Recorded as 'rules' turns (from Apratim's branch). */
+  async function runCommand(cmd: Command, heard: string): Promise<Turn> {
+    const t0 = Date.now();
+    const total = state.scene?.steps.length ?? 0;
+    let said = '';
+    let speak = true;
+    const move = (delta: number) => {
+      const n = clampStep(state.currentStep + delta);
+      if (n === state.currentStep) {
+        if (delta < 0) return "You're on the first step.";
+        return total ? `That was the last step, step ${total}.` : 'There are no steps yet.';
+      }
+      state.currentStep = n;
+      const s = stepOf(state.scene, n);
+      return s ? `Step ${n}. ${s.instruction}` : `Step ${n}.`;
+    };
+    switch (cmd) {
+      case 'next': said = move(1); break;
+      case 'back': said = move(-1); break;
+      case 'repeat': said = lastSaid || 'I have not said anything yet.'; break;
+      case 'where': {
+        const s = stepOf(state.scene, state.currentStep);
+        said = total ? `You're on step ${state.currentStep} of ${total}. ${s?.instruction ?? ''}`.trim() : 'There are no steps yet.';
+        break;
+      }
+      case 'slower': deps.voice?.slower(); said = 'Okay, I will speak slower.'; break;
+      case 'faster': deps.voice?.faster(); said = 'Okay, I will speak faster.'; break;
+      case 'stop': deps.speaker.cancel(); said = 'Stopped.'; speak = false; break;
+      case 'help': said = HELP_TEXT; break;
+    }
+    // Filed under the step the user is on after the command, so "next" shows with the new step.
+    const turn: Turn = { at: t0, heard, said, action: 'answer', source: 'rules', chunkIds: [], ms: Date.now() - t0, step: state.currentStep, kind: 'action' };
+    state.turns.push(turn);
+    notify();
+    if (speak) await say(said);
     return turn;
   }
 
@@ -257,7 +418,11 @@ export function createSession(deps: SessionDeps): GlanceSession {
 
   return {
     state,
+    get goal() { return goal; },
+    get lastPhoto() { return lastPhoto; },
+    whenBoxed: () => boxing,
     start: (g, opts) => serial(() => start(g, opts?.speak ?? true)),
+    restore: (saved) => serial(() => restore(saved)),
     ask: (t) => serial(() => runAsk(t)),
     lookNow: () => serial(runLookNow),
     nextStep: () => serial(() => moveStep(1)),

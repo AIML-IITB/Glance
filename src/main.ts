@@ -10,12 +10,16 @@ import { shouldLook } from './guide/shouldLook';
 import { chunkScene } from './rag/chunk';
 import { createEmbedder } from './rag/embedder';
 import { createRetriever } from './rag/retriever';
-import { findParts, firstLook, lookAgain } from './scene/look';
+import { findParts, firstLook, locate, lookAgain } from './scene/look';
 import { mergeUpdate } from './scene/merge';
-import { PARTS_SCHEMA, SCENE_MAP_SCHEMA, SCENE_UPDATE_SCHEMA } from './scene/schema';
+import { LOCATE_SCHEMA, PARTS_SCHEMA, SCENE_MAP_SCHEMA, SCENE_UPDATE_SCHEMA } from './scene/schema';
 import type { FirstLookFn, GuideFn, LookAgainFn } from './contracts';
 import { requestPhoto, sessionUpdated, startApp } from './ui/app';
-import { Bus, Frames, type Ctx } from './ui/ctx';
+import { Bus, Frames, stepSpeed, type Ctx } from './ui/ctx';
+import { Meter, metered } from './ui/meter';
+import { getAuth } from 'firebase/auth';
+import { createCloudStore, createDeviceStore, latestEverywhere, removeEverywhere, saveEverywhere, type SavedSession, type SessionStore } from './store';
+import type { GlanceSession } from './guide/session';
 import { esc } from './ui/dom';
 import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 import { createListener } from './voice/listener';
@@ -52,13 +56,41 @@ async function boot() {
   // Models. Each look gets the model with its own JSON schema.
   // Our parts ({ text } / { inlineData }) have no `type` field; the SDK adds it at runtime (assignPartType),
   // so the GenerativeModel is used through the narrower ModelLike contract.
+  // Every model call goes through the hybrid savings meter (src/ui/meter.ts): real token counts for cloud calls,
+  // on-device guide replies counted as local. Boxes calls (find parts, locate) re-use a photo already sent: they
+  // count as cloud calls but not as photos.
+  const meter = new Meter();
   const asModel = (m: unknown) => m as ModelLike;
-  const sceneMapModel = asModel(fb.sceneModel(SCENE_MAP_SCHEMA));
-  const sceneUpdateModel = asModel(fb.sceneModel(SCENE_UPDATE_SCHEMA));
-  const partsModel = asModel(fb.sceneModel(PARTS_SCHEMA));
+  const sceneMapModel = metered(asModel(fb.sceneModel(SCENE_MAP_SCHEMA)), 'look', meter);
+  const sceneUpdateModel = metered(asModel(fb.sceneModel(SCENE_UPDATE_SCHEMA)), 'look', meter);
+  const partsModel = metered(asModel(fb.sceneModel(PARTS_SCHEMA)), 'locate', meter);
+  const locateModel = metered(asModel(fb.sceneModel(LOCATE_SCHEMA)), 'locate', meter);
   const nanoModel = fb.guideModel(GUIDE_SCHEMA as unknown as Record<string, unknown>);
-  const guideModel = asModel(nanoModel);
-  const cloudGuideModel = asModel(fb.cloudGuideModel(GUIDE_SCHEMA as unknown as Record<string, unknown>));
+  const guideModel = metered(asModel(nanoModel), 'guide', meter);
+  const cloudGuideModel = metered(asModel(fb.cloudGuideModel(GUIDE_SCHEMA as unknown as Record<string, unknown>)), 'guide', meter);
+  // Dev only: inspect the meter from the console as glance.meter.
+  if (__DEV__) (window as unknown as { glance: { meter: Meter } }).glance = { meter };
+
+  // Saved sessions (text only, never photos): this browser, plus Firestore under the anonymous user when sign-in and
+  // the rules (firestore.rules, not deployed yet) allow it. A failing store never blocks the other.
+  const deviceStore = createDeviceStore();
+  const stores = (): SessionStore[] => {
+    const uid = getAuth(fb.app).currentUser?.uid;
+    return uid ? [deviceStore, createCloudStore(fb.db, uid)] : [deviceStore];
+  };
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleSave = (session: GlanceSession) => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      const s = session.state;
+      if (!s.scene?.steps.length) return;
+      const snap: SavedSession = {
+        v: 1, id: s.id, goal: session.goal || s.scene.goal, scene: s.scene, currentStep: s.currentStep,
+        turns: s.turns, looks: s.looks, startedAt: s.startedAt, updatedAt: Date.now(),
+      };
+      ctx.saved = { at: snap.updatedAt, ...(await saveEverywhere(stores(), snap)) };
+    }, 1500);
+  };
 
   // On-device retrieval (embeddings, BM25 if they can't load).
   const embedder: Embedder = createEmbedder();
@@ -127,23 +159,34 @@ async function boot() {
   const maxLooks = Math.max(1, Math.min(12, fb.settings.maxLooks));
   const ctx: Ctx = {
     root, speaker, listener, camera: device, frames, bus, maxLooks, initNano, prepareDevice, photoMarks: null,
+    meter, priceModel: fb.settings.sceneModel, saved: null,
+    findResumable: () => latestEverywhere(stores()),
+    dropSaved: (id) => removeEverywhere(stores(), id),
     findParts: (frame) => findParts(partsModel, frame),
-    newSession: () => createSession({
-      camera,
-      firstLook: firstLookTracked,
-      lookAgain: lookAgainTracked,
-      mergeUpdate,
-      chunkScene,
-      retriever,
-      guide: guideTracked,
-      shouldLook,
-      sceneModel: sceneMapModel,
-      guideModel,
-      cloudGuideModel,
-      speaker,
-      settings: { lowScoreThreshold: fb.settings.lowScoreThreshold, maxLooks },
-      onUpdate: sessionUpdated,
-    }),
+    newSession: () => {
+      meter.reset();
+      ctx.saved = null;
+      clearTimeout(saveTimer);
+      const session: GlanceSession = createSession({
+        camera,
+        firstLook: firstLookTracked,
+        lookAgain: lookAgainTracked,
+        mergeUpdate,
+        chunkScene,
+        retriever,
+        guide: guideTracked,
+        shouldLook,
+        sceneModel: sceneMapModel,
+        guideModel,
+        cloudGuideModel,
+        speaker,
+        settings: { lowScoreThreshold: fb.settings.lowScoreThreshold, maxLooks },
+        onUpdate: () => { sessionUpdated(); scheduleSave(session); },
+        voice: { slower: () => stepSpeed(speaker, -1), faster: () => stepSpeed(speaker, 1) },
+        locate: (frame, items) => locate(locateModel, frame, items),
+      });
+      return session;
+    },
   };
 
   root.replaceChildren();

@@ -1,5 +1,6 @@
 // Full-screen camera: tap (or Space/Enter) for a photo, gallery, flash. Photos only, no video.
 // Nothing is saved: frames stay in memory.
+import { frameFromFile } from '../camera';
 import type { Frame } from '../types';
 import type { Ctx } from './ctx';
 import { $, el, leave, esc } from './dom';
@@ -241,21 +242,4 @@ export function openCamera(ctx: Ctx, mode: CameraMode, onGoal?: (text: string, f
   }).catch((e: Error) => showError(`${e.message} You can still pick a photo from the gallery.`));
 
   return { el: view, result, close: cancel };
-}
-
-/** Reads a picked image into a frame (JPEG, longest side 1280). */
-async function frameFromFile(file: File): Promise<Frame> {
-  const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
-  const width = Math.max(1, Math.round(bmp.width * scale));
-  const height = Math.max(1, Math.round(bmp.height * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const g = canvas.getContext('2d');
-  if (!g) throw new Error('No canvas');
-  g.drawImage(bmp, 0, 0, width, height);
-  bmp.close();
-  const url = canvas.toDataURL('image/jpeg', 0.85);
-  return { base64: url.slice(url.indexOf(',') + 1), mimeType: 'image/jpeg', width, height };
 }

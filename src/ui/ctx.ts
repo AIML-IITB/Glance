@@ -5,6 +5,8 @@ import type { GlanceSession } from '../guide/session';
 import type { Focus, Frame } from '../types';
 import type { PausableListener } from '../voice/listener';
 import type { KokoroSpeaker } from '../voice/kokoro';
+import type { SavedSession, SaveResult } from '../store';
+import type { Meter } from './meter';
 
 /** Who is talking: decides the screen tint. */
 export type Who = 'user' | 'device' | 'cloud';
@@ -14,6 +16,17 @@ export const TINT: Record<Who, { color: string; label: string }> = {
   device: { color: 'var(--device)', label: 'On device' },
   cloud: { color: 'var(--cloud)', label: 'Cloud' },
 };
+
+/** Speech speeds the speed button (and the "slower" / "faster" voice commands) step through. */
+export const SPEEDS = [0.67, 1, 1.25, 1.5, 2];
+
+/** One step slower (-1) or faster (+1) on the SPEEDS scale. */
+export function stepSpeed(speaker: { speed: number }, dir: 1 | -1) {
+  const v = speaker.speed;
+  speaker.speed = dir > 0
+    ? SPEEDS.find((s) => s > v + 1e-6) ?? SPEEDS[SPEEDS.length - 1]
+    : [...SPEEDS].reverse().find((s) => s < v - 1e-6) ?? SPEEDS[0];
+}
 
 /** What the models are doing right now (drives the thinking indicator). */
 export type Phase = 'idle' | 'search' | 'guide' | 'look';
@@ -75,4 +88,14 @@ export interface Ctx {
   photoMarks: PhotoMarks | null;
   /** A fresh session (used at the start and on "start over"). */
   newSession(): GlanceSession;
+  /** Hybrid savings meter: every model call of the current session (reset by newSession). */
+  meter: Meter;
+  /** The cloud model the savings are priced at. */
+  priceModel: string;
+  /** Where the current session's progress was last saved (text only, never photos), or null. */
+  saved: ({ at: number } & SaveResult) | null;
+  /** The newest saved session that can be resumed, or null. */
+  findResumable(): Promise<SavedSession | null>;
+  /** Forgets a saved session (Start fresh). */
+  dropSaved(id: string): Promise<void>;
 }
