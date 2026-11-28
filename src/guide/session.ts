@@ -4,6 +4,7 @@ import type {
 } from '../contracts';
 import { PHOTO_SKIPPED } from '../contracts';
 import { buildSheet } from './prompt';
+import { needsFreshPhoto } from './shouldLook';
 import type { Focus, Frame, GuideReply, Hit, LookReason, SceneMap, SceneUpdate, Session, Step, Turn } from '../types';
 
 export interface SessionDeps {
@@ -107,7 +108,11 @@ export function createSession(deps: SessionDeps): GlanceSession {
       return { look: { reason, ms: Date.now() - t0, ok: true, reusedPhoto }, answer: update.answer, highlights: update.highlights };
     };
     try {
-      if (lastPhoto && reason !== 'manual') {
+      // The old photo can't show what the user just did: a question about how things are now goes straight to a new
+      // photo (no wasted look at the old one, and no stale answer). A reported step_done still sends the old photo
+      // first, so the cloud can name exactly what to photograph ("the open bottom cover"); it reliably asks there.
+      const fresh = needsFreshPhoto(question);
+      if (lastPhoto && reason !== 'manual' && !fresh) {
         state.looks++;
         const reused = { ageSec: (Date.now() - lastPhoto.at) / 1000, takenAtStep: lastPhoto.step };
         const update = await deps.lookAgain(deps.sceneModel, lastPhoto.frame, { scene: state.scene, currentStep: state.currentStep, lookFor, question, reused });
@@ -115,7 +120,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
         lookFor = update.newPhotoOf || lookFor;
       }
       if (photosSent >= settings.maxLooks) return await outOfLooks();
-      if (reason !== 'manual') await say(lookFor !== question ? `Can you take a photo of ${lookFor}?` : 'Can you take a photo so I can check?');
+      if (reason !== 'manual') await say(photoRequest(lookFor, question));
       state.photoOf = lookFor;
       notify();
       const frame = await deps.camera.capture().finally(() => {
@@ -275,4 +280,14 @@ export function introLine(scene: SceneMap, first: Step | null): string {
   const hazard = scene.hazards[0] ? `Be careful: ${sentence(scene.hazards[0].charAt(0).toLowerCase() + scene.hazards[0].slice(1))}` : '';
   const next = first ? `Step one. ${sentence(first.instruction)}` : 'Tell me what you would like to do first.';
   return [opening, hazard, next].filter(Boolean).join(' ');
+}
+
+/** What Glance says when it needs a photo: "of" a thing, or "so I can check" a question ("whether the cable is in"). */
+export function photoRequest(lookFor: string, question: string): string {
+  const clean = (t: string) => t.trim().replace(/[.?!]+$/, '');
+  const what = clean(lookFor);
+  if (!what || what.toLowerCase() === clean(question).toLowerCase()) return 'Can you take a photo so I can check?';
+  return /^(whether|if|which|what|how|where|when|why|who)\b/i.test(what)
+    ? `Can you take a photo so I can check ${what}?`
+    : `Can you take a photo of ${what}?`;
 }

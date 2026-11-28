@@ -19,3 +19,23 @@ export const shouldLook: ShouldLookFn = ({ reply, question, hits, lowScoreThresh
   void lowScoreThreshold;
   return { look: false };
 };
+
+/**
+ * Questions about how things are NOW: an earlier photo can't answer them, so Glance asks for a new photo straight
+ * away instead of sending the old one. Measured on the router photo (eval/photo-reuse.test.ts): with the old photo
+ * the cloud answered 3 of 10 such questions as if the old photo were current ("No cable is connected yet" to
+ * "Did I connect it to the right port?"). Questions about where something is or what it is still reuse the old
+ * photo ("Is this the right port for the internet cable?" is answered from it, see TEST_PROMPTS.md).
+ */
+const PRESENT_STATE = new RegExp([
+  String.raw`\b(?:right )?now\b`, String.raw`\byet\b`, String.raw`\bany ?more\b`, String.raw`\bam i done\b`, String.raw`\bdoes it (?:work|turn on)\b`,
+  String.raw`\b(?:did|have|has) (?:i|it|that|this)\b`,
+  String.raw`\bi(?:'ve| have)? (?:just )?(?:plugged|connected|unplugged|disconnected|removed|put|placed|inserted|replaced|fixed|turned|switched|attached|tightened|loosened|unscrewed|screwed|finished|did|done|cleaned|closed|opened|pressed|pushed|pulled)\b`,
+  String.raw`\bis it (?:in|on|off|done|finished|connected|plugged|seated|tight|loose|working|fixed|clean|closed|open)\b`,
+  String.raw`\b(?:is|are) (?:this|that|these|those|the|my|it)(?: \w+){0,2} (?:done|finished|connected|plugged|unplugged|seated|tight|loose|working|fixed|attached|removed|closed)\b`,
+  String.raw`\b(?:light|lights|led|leds|lamp)s? (?:is |are )?(?:on|off|lit|blinking|flashing)\b`,
+].join('|'), 'i');
+
+export function needsFreshPhoto(question: string): boolean {
+  return PRESENT_STATE.test(question);
+}

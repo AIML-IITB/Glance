@@ -422,10 +422,10 @@ describe('step changes from looks', () => {
     const t1 = await session.ask('where am I?');
     expect(session.state.currentStep).toBe(1);
     expect(t1?.step).toBe(1);
-    (deps.lookAgain as ReturnType<typeof vi.fn>)
-      .mockResolvedValueOnce({ ...empty, answer: '', needNewPhoto: true, newPhotoOf: 'the cover' })
-      .mockResolvedValueOnce({ ...empty, answer: 'You are on step 3.', currentStep: 3 });
+    // "and now?" is about the present: it goes straight to a new photo (needsFreshPhoto), no look at the old one.
+    (deps.lookAgain as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ...empty, answer: 'You are on step 3.', currentStep: 3 });
     const t2 = await session.ask('and now?');
+    expect((deps.lookAgain as ReturnType<typeof vi.fn>).mock.calls.at(-1)![2].reused).toBeUndefined();
     expect(session.state.currentStep).toBe(3);
     expect(t2?.step).toBe(3);
   });
@@ -487,5 +487,50 @@ describe('safety wording in prompts', () => {
     const p = buildGuidePrompt({ question: 'q', hits: [], currentStep: null, totalSteps: 0, device: 'kettle', goal: 'g', recent: [] });
     expect(p).toMatch(/never tell the user to open[^.]*wall socket[^.]*kettle/i);
     expect(p).toMatch(/even when it is unplugged/);
+  });
+});
+
+import { needsFreshPhoto } from '../src/guide/shouldLook';
+import { photoRequest } from '../src/guide/session';
+
+describe('fresh photo for questions about how things are now', () => {
+  it('present-state questions need a new photo (the eval misses among them)', () => {
+    for (const q of ['Is the cable plugged in now?', 'Did I connect it to the right port?', 'I plugged it in, is it right?', 'Is this step done?',
+      'Is the power light on now?', "I've removed the screws, what next?", 'is it seated properly', 'Are the pads tight?', 'Have I done it right?', 'Is it working yet?']) {
+      expect(needsFreshPhoto(q), q).toBe(true);
+    }
+  });
+  it('questions the old photo can answer keep using it', () => {
+    for (const q of ['Which port is the internet port?', 'Where is the reset button?', 'What does the PoE out port do?',
+      'Is this the right port for the internet cable?', 'Is this the port on the left?', 'What screwdriver do I need?', 'How do I know the RAM is seated properly?']) {
+      expect(needsFreshPhoto(q), q).toBe(false);
+    }
+  });
+  it('the photo request reads naturally', () => {
+    expect(photoRequest('the internet port with the cable in', 'q')).toBe('Can you take a photo of the internet port with the cable in?');
+    expect(photoRequest('whether the cable is plugged in', 'q')).toBe('Can you take a photo so I can check whether the cable is plugged in?');
+    expect(photoRequest('Is it in?', 'Is it in?')).toBe('Can you take a photo so I can check?');
+  });
+});
+
+describe('session: when to reuse the last photo', () => {
+  it('a question about the present skips the old photo and asks for a new one', async () => {
+    const { deps, said, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.', look_for: 'the internet port with the cable in' }] });
+    await session.start(S.goal);
+    (deps.camera.capture as any).mockClear();
+    const t = await session.ask('Is the cable plugged in now?');
+    expect(said).toContain('Can you take a photo of the internet port with the cable in?');
+    expect(deps.camera.capture).toHaveBeenCalledTimes(1);
+    expect((deps.lookAgain as any).mock.calls[0][2].reused).toBeUndefined(); // new photo, not the old one
+    expect(t?.look?.reusedPhoto).toBeFalsy();
+  });
+  it('a where/which question still uses the old photo', async () => {
+    const { deps, session } = setup({ replies: [{ action: 'need_look', say: 'Let me check.', look_for: 'the reset button' }] });
+    await session.start(S.goal);
+    (deps.camera.capture as any).mockClear();
+    const t = await session.ask('Which one is the reset button?');
+    expect(deps.camera.capture).not.toHaveBeenCalled();
+    expect((deps.lookAgain as any).mock.calls[0][2].reused).toBeDefined();
+    expect(t?.look?.reusedPhoto).toBe(true);
   });
 });

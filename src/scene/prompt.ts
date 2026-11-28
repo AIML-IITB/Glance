@@ -72,8 +72,9 @@ Current step: ${currentStep}${unsure}`;
 }
 
 export function lookAgainPrompt(ctx: LookContext): string {
+  const age = (sec: number) => (sec < 90 ? `${Math.max(1, Math.round(sec))} seconds` : `${Math.round(sec / 60)} minutes`);
   const picture = ctx.reused
-    ? `This is an EARLIER picture of the same job, taken ${Math.max(1, Math.round(ctx.reused.ageSec / 60))} minute(s) ago at step ${ctx.reused.takenAtStep}; the user may have changed things since. Answer from it if it clearly shows what the question needs. If it does not (for example the question is about the current state of the work, whether a step is done, or something not in the picture), set needNewPhoto to true, set newPhotoOf to a short phrase naming what the user should photograph, and leave the other fields empty.`
+    ? `This is an EARLIER picture of the same job, taken ${age(ctx.reused.ageSec)} ago at step ${ctx.reused.takenAtStep}; the user is now on step ${ctx.currentStep} and may have plugged in, removed or changed things since. Never describe this earlier picture as how things are now. Answer from it only if the question is about something that cannot have changed (where a part is, what it is, what a label says). If the question is about the present (now, yet, did I, is it done, whether something is connected, plugged in, seated, removed, on or off) or about something not in the picture, set needNewPhoto to true, set newPhotoOf to a short phrase naming what the user should photograph, and leave the other fields empty.`
     : 'This is a new picture of the same job.';
   return `You are Glance, a careful hands-free repair guide. ${picture} Here is what we already know:
 
