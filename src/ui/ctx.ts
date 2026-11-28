@@ -1,6 +1,5 @@
 // Shared state and services for the UI screens.
 import type { ZoomCamera } from '../camera';
-import type { PhotoMarks } from './local-focus';
 import type { GlanceSession } from '../guide/session';
 import type { Focus, Frame } from '../types';
 import type { PausableListener } from '../voice/listener';
@@ -84,8 +83,6 @@ export interface Ctx {
   prepareDevice(): Promise<void>;
   /** Names and boxes the visible parts of a photo (one cloud call, before the goal is known). */
   findParts(frame: Frame): Promise<Focus[]>;
-  /** Part boxes known for a photo (found on the loading screen, added to by cloud highlights). Memory only. */
-  photoMarks: PhotoMarks | null;
   /** A fresh session (used at the start and on "start over"). */
   newSession(): GlanceSession;
   /** Hybrid savings meter: every model call of the current session (reset by newSession). */

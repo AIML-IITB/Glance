@@ -1,0 +1,116 @@
+// Ported from Apratim's origin/apratim-ui (tests/focus.test.ts): highlights picked on the device. The several-items
+// and session tests come with their phases of the port.
+import { describe, expect, it, vi } from 'vitest';
+import { addMarks, defaultMarks, namedMarks, pickMarks } from '../src/guide/focus';
+import { parseGuideReply } from '../src/guide/guide';
+import { createSession, type SessionDeps } from '../src/guide/session';
+import { chunkScene } from '../src/rag/chunk';
+import type { Focus, Frame, GuideReply, SceneMap, Step } from '../src/types';
+
+const box: Focus['box'] = [10, 10, 20, 20];
+const m = (label: string, id?: string): Focus => ({ label, box, ...(id ? { id } : {}) });
+const step = (n: number, instruction: string, partIds: string[] = []): Step => ({ n, instruction, partIds, fastenerIds: [], doneWhen: 'done' });
+
+/** Two extinguishers on a wall: the photo from the live run. */
+function extinguishers(): SceneMap {
+  const water = [step(1, 'Check the fire is small and you have a way out.'), step(2, 'Pull the water extinguisher safety pin.', ['p1']), step(3, 'Aim the hose at the base of the fire.', ['p4'])];
+  const co2 = [step(1, 'Check the fire is small and you have a way out.'), step(2, 'Pull the CO2 safety pin and break the seal.', ['p2']), step(3, 'Hold the horn by its handle, it gets very cold.', ['p3'])];
+  return {
+    id: 's', goal: 'how do I use this', device: 'Water extinguisher', summary: 'Two extinguishers on a wall. Tell me which one you are using.', version: 1, createdAt: 0,
+    parts: [
+      { id: 'p1', name: 'Water extinguisher safety pin', where: 'top of the red one', purpose: 'locks the lever', of: 'c1' },
+      { id: 'p2', name: 'CO2 safety pin and seal', where: 'top of the black one, by the handle', purpose: 'locks the lever', of: 'c2' },
+      { id: 'p3', name: 'CO2 horn', where: 'black cone on the right', purpose: 'aims the gas', of: 'c2' },
+      { id: 'p4', name: 'Water hose', where: 'left side', purpose: 'aims the water', of: 'c1' },
+      { id: 'p5', name: 'Wall bracket', where: 'behind both', purpose: 'holds them', },
+    ],
+    fasteners: [], hazards: ['Do not use water on electrical fires'], unsure: [],
+    notes: [{ q: 'Which one for electrical fires?', a: 'The CO2 one.' }],
+    choices: [
+      { id: 'c1', label: 'Water extinguisher', tell: 'the red one on the left', aliases: ['water', 'red one', 'left one'], device: 'Red 9 litre water extinguisher', steps: water, notes: [{ q: 'How far away?', a: 'About three metres.' }] },
+      { id: 'c2', label: 'CO2 extinguisher', tell: 'the black one on the right, with a horn', aliases: ['carbon dioxide', 'black one', 'right one'], device: 'Black 2 kg CO2 extinguisher', steps: co2, notes: [{ q: 'How far away?', a: 'One to two metres.' }] },
+    ],
+    chosen: 'c1',
+    steps: water,
+  };
+}
+const boxes: Focus[] = [m('Water extinguisher', 'c1'), m('CO2 extinguisher', 'c2'), m('Water extinguisher safety pin', 'p1'), m('CO2 safety pin and seal', 'p2'), m('CO2 horn', 'p3'), m('Water hose', 'p4')];
+
+
+describe('highlights picked on the device', () => {
+  const sc = { ...extinguishers(), chosen: 'c2', chosenByUser: true };
+  it('the part the question names, never the other item\'s', () => {
+    expect(pickMarks({ scene: sc, marks: boxes, heard: 'where is the safety pin?', said: '' }).map((x) => x.id)).toEqual(['p2']);
+  });
+  it('else the part the reply names, not the whole item', () => {
+    expect(pickMarks({ scene: sc, marks: boxes, heard: 'what do I do first on the CO2 one?', said: 'Pull the safety pin and break the seal.' }).map((x) => x.id)).toEqual(['p2']);
+  });
+  it('"it" carries the previous highlight', () => {
+    expect(pickMarks({ scene: sc, marks: boxes, heard: 'how hard do I pull it?', said: 'Firmly.', previous: [boxes[3]] }).map((x) => x.id)).toEqual(['p2']);
+  });
+  it('an unclear question lights up every candidate', () => {
+    expect(namedMarks([m('Upper pin'), m('Lower pin')], 'the pin').map((x) => x.label)).toEqual(['Upper pin', 'Lower pin']);
+    expect(namedMarks([m('Safety pin and seal'), m('Safety pin')], 'pull the safety pin').map((x) => x.label)).toEqual(['Safety pin']);
+    expect(namedMarks([m('Power port')], 'which port?')).toEqual([]);
+  });
+  it('with no answer to show: the items until the user picks, then the step\'s parts', () => {
+    const before = extinguishers();
+    expect(defaultMarks(before, boxes, before.steps[1]).map((x) => x.id)).toEqual(['c1', 'c2']);
+    expect(defaultMarks(sc, boxes, sc.choices![1].steps[2]).map((x) => x.id)).toEqual(['p3']);
+  });
+  it('boxes are kept per photo; a cloud highlight naming a known part takes its place', () => {
+    const a = { base64: 'a' } as Frame;
+    let k = addMarks(null, a, [m('CO2 horn', 'p3')]);
+    k = addMarks(k, a, [{ label: 'CO2 horn', box: [1, 1, 5, 5] }, m('Gauge')]);
+    expect(k.marks).toEqual([{ label: 'CO2 horn', box: [1, 1, 5, 5], id: 'p3' }, m('Gauge')]);
+    expect(addMarks(k, { base64: 'b' } as Frame, [m('Fan')]).marks).toEqual([m('Fan')]);
+  });
+});
+
+describe('parsing', () => {
+  it('the guide reply keeps a photo hint', () => {
+    expect(parseGuideReply('{"action":"answer","say":"Not sure.","photo_hint":"the top"}', 'q').photo_hint).toBe('the top');
+  });
+});
+
+// main's wiring: the loading screen's boxes reach the session (seedMarks), and shown() reports what to mark.
+function setup(scene: SceneMap, replies: GuideReply[] = []) {
+  const frame: Frame = { base64: 'x', mimeType: 'image/jpeg', width: 4, height: 3 };
+  const deps: SessionDeps = {
+    camera: { start: async () => {}, stop: () => {}, active: true, capture: vi.fn(async () => frame) },
+    firstLook: vi.fn(async () => structuredClone(scene)),
+    lookAgain: vi.fn(async () => ({ answer: 'From the cloud.', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [] })),
+    mergeUpdate: (s) => s,
+    chunkScene,
+    retriever: { mode: 'bm25', index: vi.fn(async () => {}), search: vi.fn(async () => []) },
+    guide: vi.fn(async () => ({ reply: replies.shift() ?? { action: 'answer' as const, say: 'ok' }, source: 'on_device' as const })),
+    shouldLook: (args) => (args.reply.action === 'need_look' ? { look: true, reason: 'model_asked' } : { look: false }),
+    sceneModel: { generateContent: vi.fn() } as never,
+    guideModel: { generateContent: vi.fn() } as never,
+    speaker: { speaking: false, cancel() {}, say: async () => {} },
+    settings: { lowScoreThreshold: 0.3, maxLooks: 6 },
+  };
+  return { deps, frame, session: createSession(deps) };
+}
+
+describe('session: highlight picked on the device', () => {
+  const sc = { ...extinguishers(), chosen: 'c2', chosenByUser: true, choices: undefined };
+  it('boxes found before the first look kept the photo are used; the answer marks its part with no cloud call', async () => {
+    const { deps, frame, session } = setup(sc, [{ action: 'answer', say: 'Pull the safety pin and break the seal.' }]);
+    session.seedMarks(frame, boxes); // the loading screen's findParts call can finish first
+    await session.start(sc.goal);
+    expect(session.lastPhoto!.marks).toHaveLength(boxes.length);
+    const t = await session.ask('what do I pull out first?');
+    expect(deps.lookAgain).not.toHaveBeenCalled();
+    expect(t!.localMarks!.map((x) => x.label)).toEqual(['CO2 safety pin and seal']);
+    expect(session.shown()).toMatchObject({ from: 'device', marks: [{ label: 'CO2 safety pin and seal' }] });
+  });
+  it('boxes found after the first look are kept too; with no answer about a part, the step is shown', async () => {
+    const { frame, session } = setup(sc, [{ action: 'answer', say: 'About five seconds.' }]);
+    await session.start(sc.goal);
+    session.seedMarks(frame, boxes);
+    expect(session.lastPhoto!.marks).toHaveLength(boxes.length);
+    await session.ask('how long does it last?');
+    expect(session.shown()!.from).toBe('step');
+  });
+});

@@ -84,7 +84,6 @@ export function startApp(ctx: Ctx) {
     clear();
     ctx.root.replaceChildren();
     ctx.frames.clear();
-    ctx.photoMarks = null;
     session = ctx.newSession();
     session.restore(saved).catch((e) => console.warn('Glance: resume failed', e));
     toTalk({ resuming: true });

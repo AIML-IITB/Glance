@@ -158,7 +158,7 @@ async function boot() {
 
   const maxLooks = Math.max(1, Math.min(12, fb.settings.maxLooks));
   const ctx: Ctx = {
-    root, speaker, listener, camera: device, frames, bus, maxLooks, initNano, prepareDevice, photoMarks: null,
+    root, speaker, listener, camera: device, frames, bus, maxLooks, initNano, prepareDevice,
     meter, priceModel: fb.settings.sceneModel, saved: null,
     findResumable: () => latestEverywhere(stores()),
     dropSaved: (id) => removeEverywhere(stores(), id),

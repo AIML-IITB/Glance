@@ -3,11 +3,13 @@ import { parseNotes, parseSceneMap, parseSceneUpdate } from '../src/scene/look';
 import { mergeUpdate } from '../src/scene/merge';
 import { chunkScene } from '../src/rag/chunk';
 import { buildGuidePrompt, buildSheet, MAX_SHEET } from '../src/guide/prompt';
-import { localFocus } from '../src/ui/local-focus';
-import type { SceneMap } from '../src/types';
+import { pickMarks } from '../src/guide/focus';
+import type { Focus, SceneMap } from '../src/types';
 import scene from './fixtures/scene.json';
 
 const S = scene as unknown as SceneMap;
+/** The first mark picked on the device after an answer (src/guide/focus.ts, was localFocus), or null. */
+const localFocus = (marks: Focus[], heard: string, said: string) => pickMarks({ scene: S, marks, heard, said })[0] ?? null;
 
 describe('notes (likely questions written by the cloud)', () => {
   it('parses, drops junk and duplicates, caps at 25', () => {

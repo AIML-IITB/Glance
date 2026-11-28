@@ -10,7 +10,6 @@ import { icon, KIND_ICON, KIND_WORD } from './icons';
 import { shotHtml } from './marks';
 import { declutter } from './labels';
 import { splitStepReading } from './step-text';
-import { localFocus, rememberMarks } from './local-focus';
 import { openSavings } from './savings';
 
 interface Line { who: Who; text: string; kind?: StepKind; step: number }
@@ -97,25 +96,9 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   }
 
   // ---------- step pill + hero ----------
-  let focusTurn: Turn | null = null;
-  // Set when focusTurn is an on-device answer: the photo its part was found on, and that one part.
-  let localShot: { frame: Frame; marks: Focus[] } | null = null;
-  /** After an answer: the cloud's highlights, or the part an on-device answer is about (no cloud call). */
-  function setFocus(turn: Turn | null) {
-    focusTurn = null;
-    localShot = null;
-    if (!turn) return;
-    // A cloud answer about parts: its highlights, or (while the separate locate call re-boxes them) the photo with
-    // "Marking parts" and no boxes, so a wrongly named box never flashes up.
-    if (turn.look?.ok && (turn.highlights?.length || (turn.highlights && session.lastPhoto?.locating))) {
-      focusTurn = turn;
-      syncMarks();
-      return;
-    }
-    if (turn.look || !turn.said || turn.source === 'rules' || !ctx.photoMarks) return;
-    const part = localFocus(ctx.photoMarks.marks, turn.heard, turn.said);
-    if (part) { focusTurn = turn; localShot = { frame: ctx.photoMarks.frame, marks: [part] }; }
-  }
+  // After an answer, the photo shows what it is about (session.shown(): a look's highlights, or the part picked on
+  // this device). Off while a new question is being answered or the step changes, so the step card comes back.
+  let showFocus = false;
   // A photo Glance offered after the latest answer, until the user says "Not now" (from Apratim's apratim-ui branch).
   // The latest turn decides, so "done" (filed under the step just finished) still shows its offer on the new step.
   let hintSkipped = 0;
@@ -133,16 +116,6 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         <button class="secondary" type="button" data-act="hint-skip">Not now</button>
         <button class="primary" type="button" data-act="hint-photo">Take photo</button></div>`,
     };
-  }
-  /** The photo the cloud looked at last (the session's copy, else the last one taken). */
-  const cloudFrame = (): Frame | null => session.lastPhoto?.frame ?? ctx.frames.last;
-  /** Remembers the boxes found on the last photo (cloud highlights, plus the step parts the locate call boxed). */
-  function syncMarks() {
-    const frame = cloudFrame();
-    if (!frame || !focusTurn || localShot) return;
-    const extra = session.lastPhoto?.frame === frame && !session.lastPhoto.locating ? session.lastPhoto.marks : [];
-    const marks = [...(focusTurn.highlights ?? []), ...extra];
-    if (marks.length) ctx.photoMarks = rememberMarks(ctx.photoMarks, frame, marks);
   }
   function paintStep() {
     const n = st.currentStep;
@@ -163,17 +136,14 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         <button class="primary" type="button" data-act="camera">${icon('camera', 18)}Take photo</button></div></div>`;
       return;
     }
-    const frame = cloudFrame();
-    const shot = focusTurn && focusTurn.step === n
-      ? (localShot ?? (focusTurn.highlights && frame ? { frame, marks: focusTurn.highlights } : null))
-      : null;
-    if (shot) {
+    const shot = showFocus ? session.shown() : null;
+    if (shot && shot.from !== 'step') {
       // The answer is about a part: show the photo whole with it boxed. Cloud highlights are blue pencil; a part
       // picked on this device (no cloud call) is marked in ink.
       const marks = shot.marks;
-      const local = !!localShot;
-      const marking = !local && !marks.length && !!session.lastPhoto?.locating;
-      const key = `marks|${focusTurn!.at}|${local}|${marking}|${marks.map((m) => m.box.join(',')).join(';')}`;
+      const local = shot.from === 'device';
+      const marking = !local && !marks.length && shot.locating;
+      const key = `marks|${session.lastPhoto?.at}|${local}|${marking}|${marks.map((m) => m.box.join(',')).join(';')}`;
       if (hero.dataset.key === key) return;
       hero.dataset.key = key;
       const alt = marking ? 'The photo the cloud looked at, parts being marked'
@@ -383,7 +353,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     if (!q) return;
     ctx.speaker.cancel();
     if (asking) cancelPhoto();
-    setFocus(null);
+    showFocus = false;
     interim = q;
     paintTranscript();
     interim = '';
@@ -392,7 +362,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     if (turn && turn.source === 'rules' && !turn.look) {
       ctx.meter.addLocal({ kind: 'rules', inTok: Math.ceil(q.length / 4), outTok: Math.ceil(turn.said.length / 4), ms: turn.ms });
     }
-    setFocus(turn);
+    showFocus = true;
     paintAll();
   }
 
@@ -434,9 +404,9 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         r(ctx.frames.take()!);
       } else {
         // The user chose to show the cloud something (or took the photo Glance offered).
-        setFocus(null);
-        const turn = await session.lookNow(hint);
-        setFocus(turn);
+        showFocus = false;
+        await session.lookNow(hint);
+        showFocus = true;
         paintAll();
       }
     } catch {
@@ -643,7 +613,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     if (asking) cancelPhoto();
     // Stop talking about the old step right away, so the new one isn't queued behind it.
     ctx.speaker.cancel();
-    setFocus(null);
+    showFocus = false;
     ctx.bus.aiWho = 'device';
     reached = Math.max(reached, n);
     const p = session.goTo(n);
@@ -654,8 +624,6 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
 
   const offUpdate = onSessionUpdate(() => paintAll());
   function paintAll() {
-    // A cloud highlight re-boxed by the locate call: remember the new boxes for the on-device highlight.
-    if (focusTurn && !localShot && !session.lastPhoto?.locating) syncMarks();
     paintStep();
     paintTranscript();
     // "Slower" / "faster" voice commands change the speed too.

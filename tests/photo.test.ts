@@ -3,11 +3,13 @@ import { parseBox, parseSceneMap, parseSceneUpdate } from '../src/scene/look';
 import { mergeUpdate } from '../src/scene/merge';
 import { createSession, type SessionDeps } from '../src/guide/session';
 import { shouldLook } from '../src/guide/shouldLook';
-import { localFocus } from '../src/ui/local-focus';
+import { pickMarks } from '../src/guide/focus';
 import type { Focus, SceneMap, SceneUpdate } from '../src/types';
 import scene from './fixtures/scene.json';
 
 const S = scene as unknown as SceneMap;
+/** The first mark picked on the device after an answer (src/guide/focus.ts, was localFocus), or null. */
+const localFocus = (marks: Focus[], heard: string, said: string) => pickMarks({ scene: S, marks, heard, said })[0] ?? null;
 
 describe('parseBox', () => {
   it('accepts [ymin, xmin, ymax, xmax] in 0..1000', () => {

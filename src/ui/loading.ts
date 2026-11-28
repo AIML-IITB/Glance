@@ -8,7 +8,6 @@ import type { Ctx } from './ctx';
 import { $, el, leave } from './dom';
 import { marksHtml, shotHtml } from './marks';
 import { declutter } from './labels';
-import { rememberMarks } from './local-focus';
 import { icon, type IconName } from './icons';
 
 const STAGES: { label: string; icon: IconName; at: number }[] = [
@@ -79,8 +78,8 @@ export function showLoading(ctx: Ctx, session: GlanceSession, frame: Frame, onRe
     finding.classList.add('hidden');
     marks.innerHTML = marksHtml(parts);
     declutter(marks);
-    // Keep them: the talk screen highlights a part from these after an on-device answer.
-    ctx.photoMarks = rememberMarks(null, frame, parts);
+    // Keep them: the session highlights a part from these after an on-device answer.
+    session.seedMarks(frame, parts);
   }
 
   function target(): number {

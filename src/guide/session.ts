@@ -4,6 +4,7 @@ import type {
 } from '../contracts';
 import { PHOTO_SKIPPED } from '../contracts';
 import { HELP_TEXT, parseCommand, type Command } from './commands';
+import { addMarks, defaultMarks, pickMarks } from './focus';
 import { buildSheet } from './prompt';
 import { needsFreshPhoto } from './shouldLook';
 import type { Box, Focus, Frame, GuideReply, Hit, LookReason, SceneMap, SceneUpdate, Session, Step, Turn } from '../types';
@@ -51,9 +52,24 @@ export interface LastPhoto {
   at: number;
   /** The step the user was on when it was taken. */
   step: number;
-  /** Parts of the current and next step, boxed on this photo by the locate call (for the on-device highlight). */
+  /**
+   * Boxes known on this photo, for the on-device highlight: the loading screen's findParts boxes (first photo), and the
+   * parts the locate call boxed by name (with ids). Cloud highlights stay on their turn.
+   */
   marks: Focus[];
   /** True while the locate call is still boxing this photo. */
+  locating: boolean;
+}
+
+/** What the photo panel marks now, and who picked it. */
+export interface Shown {
+  frame: Frame;
+  marks: Focus[];
+  /** 'cloud': a look's highlights; 'device': picked on this device after an answer; 'step': the current step's parts. */
+  from: 'cloud' | 'device' | 'step';
+  /** Every box known on this photo. */
+  all: Focus[];
+  /** The locate call is still boxing this photo. */
   locating: boolean;
 }
 
@@ -79,6 +95,10 @@ export interface GlanceSession {
   /** Cloud mode: guide replies come from the cloud model until switched off. */
   setCloudMode(on: boolean): void;
   readonly cloudMode: boolean;
+  /** The loading screen's goal-free boxes for the first photo. Never replaces boxes named after the plan. */
+  seedMarks(frame: Frame, marks: Focus[]): void;
+  /** What the photo panel should mark now, or null before there is a photo. */
+  shown(): Shown | null;
 }
 
 const errMsg = (e: unknown) => String((e as any)?.message ?? e);
@@ -130,10 +150,16 @@ export function createSession(deps: SessionDeps): GlanceSession {
   // New photos sent this session (first look included). maxLooks caps these; re-sending the last photo
   // (highlights, "is this right?") is still a cloud call and is counted in state.looks, but doesn't use up the cap.
   let photosSent = 0;
+  // findParts boxes that arrived before the first look kept the photo (the loading screen boxes it straight away).
+  let seed: { frame: Frame; marks: Focus[] } | null = null;
   const keepPhoto = (frame: Frame): LastPhoto => {
-    lastPhoto = { frame, at: Date.now(), step: state.currentStep, marks: [], locating: false };
+    const marks = seed?.frame === frame ? [...seed.marks] : [];
+    seed = null;
+    lastPhoto = { frame, at: Date.now(), step: state.currentStep, marks, locating: false };
     return lastPhoto;
   };
+  // The frame a turn's cloud highlights were found on (boxes only fit their own photo).
+  const turnFrame = new WeakMap<Turn, Frame>();
 
   /**
    * Re-boxes a look's highlights with the separate locate call, in the background, and also boxes the parts of the
@@ -164,7 +190,11 @@ export function createSession(deps: SessionDeps): GlanceSession {
       .then((found) => {
         const fresh = highlights.flatMap((h, i) => (found[`h${i}`] ? [{ label: h.label, box: found[`h${i}`] }] : []));
         turn.highlights = fresh.length ? fresh : undefined;
-        photo.marks = wanted.filter((i) => !/^h\d+$/.test(i.id) && found[i.id]).map((i) => ({ label: i.name, box: found[i.id] }));
+        // Step parts boxed by name (with ids) join the photo's boxes; a goal-free box with the same name gives way.
+        const named: Focus[] = wanted.filter((i) => !/^h\d+$/.test(i.id) && found[i.id]).map((i) => ({ label: i.name, id: i.id, box: found[i.id] }));
+        const names = new Set(named.map((m) => m.label.toLowerCase()));
+        const kept = photo.marks.filter((m) => m.id || !names.has(m.label.toLowerCase()));
+        photo.marks = addMarks({ frame: photo.frame, marks: kept }, photo.frame, named).marks;
       })
       .catch(() => {
         turn.highlights = highlights.length ? highlights : undefined;
@@ -273,6 +303,34 @@ export function createSession(deps: SessionDeps): GlanceSession {
     await say(said);
   }
 
+  /** The highlight from the previous answer, for "and how do I pull it?". */
+  const previousMarks = (): Focus[] | undefined => {
+    const t = state.turns.at(-1);
+    return t && (t.step ?? 1) === state.currentStep ? t.localMarks ?? t.highlights : undefined;
+  };
+
+  /**
+   * What the photo panel marks: the latest answer on this step decides (a look's highlights, or the parts picked on
+   * this device), otherwise the current step's parts. From Apratim's apratim-ui branch.
+   */
+  function shown(): Shown | null {
+    if (!lastPhoto) return null;
+    const photo = lastPhoto;
+    const base = { frame: photo.frame, all: photo.marks, locating: photo.locating };
+    if (!state.scene) return { ...base, marks: photo.marks, from: 'step' };
+    const t = [...state.turns].reverse().find((x) => (x.step ?? 1) === state.currentStep && x.look?.reason !== 'start');
+    // A look's highlights (empty while the locate call re-boxes them, so a wrongly named box never flashes up).
+    if (t?.look?.ok && t.highlights && turnFrame.get(t) === photo.frame && (t.highlights.length || photo.locating)) {
+      return { ...base, marks: t.highlights, from: 'cloud' };
+    }
+    if (t && !t.look && t.localMarks?.length) {
+      // Only marks still on this photo (a new photo replaces the boxes).
+      const live = t.localMarks.filter((m) => photo.marks.includes(m) || photo.marks.some((k) => k.id && k.id === m.id));
+      if (live.length) return { ...base, marks: live, from: 'device' };
+    }
+    return { ...base, marks: defaultMarks(state.scene, photo.marks, stepOf(state.scene, state.currentStep)), from: 'step' };
+  }
+
   async function runAsk(text: string): Promise<Turn | null> {
     const q = text.trim();
     if (!q || !state.scene) return null;
@@ -317,6 +375,13 @@ export function createSession(deps: SessionDeps): GlanceSession {
       turn.photoHint = 'what you just finished';
     }
     if (!look && reply.photo_hint) turn.photoHint = reply.photo_hint;
+    // No look: highlight from the boxes already on the photo (the part the question names, else the part the reply
+    // names, else the previous highlight for "it"). No cloud call.
+    const known = lastPhoto?.marks ?? [];
+    if (!look && known.length) {
+      const local = pickMarks({ scene, marks: known, heard: q, said: reply.say, previous: previousMarks() });
+      if (local.length) turn.localMarks = local;
+    }
     // A location question is answered by the highlighted photo, so the device's spoken directions are skipped.
     if (look && decision.reason === 'location') turn.said = '';
     state.turns.push(turn);
@@ -330,7 +395,10 @@ export function createSession(deps: SessionDeps): GlanceSession {
       // If the look moved the job to another step, the answer belongs with it (that is where it is shown).
       turn.step = state.currentStep;
       if (r.highlights) turn.highlights = r.highlights;
-      if (r.photo) boxTurn(turn, r.photo, r.highlights ?? []);
+      if (r.photo) {
+        turnFrame.set(turn, r.photo.frame);
+        boxTurn(turn, r.photo, r.highlights ?? []);
+      }
       if (r.answer) {
         turn.said = `${turn.said} ${r.answer}`.trim();
         notify();
@@ -374,7 +442,10 @@ export function createSession(deps: SessionDeps): GlanceSession {
     const said = r.answer ?? '';
     const turn: Turn = { at: t0, heard: '(manual look)', said, action: 'need_look', source: 'rules', chunkIds: [], look: r.look, ms: Date.now() - t0, step: state.currentStep, kind: 'inspection', highlights: r.highlights };
     state.turns.push(turn);
-    if (r.photo) boxTurn(turn, r.photo, r.highlights ?? []);
+    if (r.photo) {
+      turnFrame.set(turn, r.photo.frame);
+      boxTurn(turn, r.photo, r.highlights ?? []);
+    }
     notify();
     if (r.answer) await say(r.answer);
     return turn;
@@ -446,6 +517,18 @@ export function createSession(deps: SessionDeps): GlanceSession {
     goTo: (n) => serial(() => goTo(n)),
     setCloudMode: (on) => { cloudMode = on; notify(); },
     get cloudMode() { return cloudMode; },
+    seedMarks(frame, marks) {
+      if (lastPhoto?.frame !== frame) {
+        // The first look hasn't kept the photo yet: keepPhoto picks these up.
+        seed = { frame, marks: [...marks] };
+        return;
+      }
+      // Boxes named after the plan are better than goal-free ones: never replace them.
+      if (lastPhoto.marks.some((m) => m.id)) return;
+      lastPhoto.marks = [...marks];
+      notify();
+    },
+    shown,
   };
 }
 
