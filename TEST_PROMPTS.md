@@ -75,11 +75,12 @@ Goal: **"the kettle won't switch on"**
 | Do | Should happen |
 |---|---|
 | Tap ✓ (or ‹‹) while Glance is talking | Speech stops; moves to the next step straight away |
-| Tap **Skip** during a line | Speech stops; the text stays on screen |
+| Tap **Stop** (in the status line) during a line | Speech stops; the text stays on screen; status says "Tap the mic to talk" |
 | Tap the speed button, 1× → 2× → 0.67× | The next sentence uses the new speed |
 | Ask something that needs a photo, then press **Skip** on the photo card | Card closes; no "sorry" line |
 | Ask something that needs a photo, then press ✓ | Card closes; moves to the next step |
-| Tap the mic on while Glance is talking | Glance stops talking and listens |
+| Tap the mic on while Glance is talking | Glance stops talking and listens; status says "Listening, go ahead" and the mic pulses red |
+| Mic on, then Glance starts talking | Status says "Glance is speaking, then your turn"; the mic shows a red outline (not pulsing) until Glance stops |
 | Say a question | Retry / Confirm pop-up appears; nothing is sent until Confirm |
 | Tap the cloud button | Cloud mode toggles silently (yellow banner) |
 | Take an extra photo with the camera button | Always a fresh photo; switches to cloud mode |

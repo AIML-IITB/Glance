@@ -55,9 +55,11 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       <div data-el="now"></div>
     </div>
   </div>
-  <div class="layer bars idle" aria-hidden="true">${[10, 18, 30, 22, 40, 28, 52, 34, 44, 24, 32, 16, 10, 20, 36, 26, 14].map((h, k) => `<span style="height:${h}px;animation-delay:${(k * 0.07).toFixed(2)}s"></span>`).join('')}</div>
-  <button class="layer skip-voice glass hidden" type="button" data-act="skip-voice" aria-label="Skip to the end of what Glance is saying">${icon('next', 16, 2.4)}Skip</button>
-  <button class="layer type-tab" type="button" data-act="text" aria-label="Type instead">${icon('keyboard', 14)}<i></i></button>
+  <div class="layer voice-status" data-el="status" data-state="idle" role="status" aria-live="polite">
+    <span class="vs-pill glass"><span class="vs-ic" data-el="vsic" aria-hidden="true"></span><span class="vs-text" data-el="vstext"></span>
+    <button class="vs-stop hidden" type="button" data-act="skip-voice" aria-label="Stop Glance talking"><i></i>Stop</button></span>
+  </div>
+  <button class="layer type-tab" type="button" data-act="text" aria-label="Type instead">${icon('keyboard', 14)}Type</button>
   <nav class="layer glass dock" aria-label="Controls">
     <button class="gbtn plain" type="button" data-act="back" aria-label="Back one step">${icon('stepback', 24)}</button>
     <button class="gbtn plain cloud-btn" type="button" data-act="cloud" aria-pressed="false" aria-label="Cloud mode: ask the cloud model">${icon('askcloud', 24)}</button>
@@ -73,7 +75,9 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   const now = $v('[data-el=now]');
   const whoIcon = $v('[data-el=whoicon]');
   const whoLabel = $v('[data-el=wholabel]');
-  const bars = $v('.bars');
+  const status = $v('[data-el=status]');
+  const statusIc = $v('[data-el=vsic]');
+  const statusText = $v('[data-el=vstext]');
   const micBtn = $v<HTMLButtonElement>('[data-act=mic]');
   const camBtn = $v<HTMLButtonElement>('[data-act=camera]');
   const cloudBtn = $v<HTMLButtonElement>('.cloud-btn');
@@ -156,6 +160,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   }
 
   function paintTranscript() {
+    paintStatus();
     if (pending) {
       setWho('user');
       now.innerHTML = `<div class="now-line user"><p>${esc(pending)}</p></div>`;
@@ -195,9 +200,55 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     <button class="secondary" type="button" data-act="retry-q">${icon('mic', 18)}Retry</button>
     <button class="primary" type="button" data-act="confirm-q">${icon('check', 18, 3)}Confirm</button></div>`);
   function showConfirm(on: boolean) {
+    queueMicrotask(paintStatus);
     if (on) { view.append(confirmPop); confirmPop.classList.remove('out'); return; }
     confirmPop.classList.add('out');
     window.setTimeout(() => { if (!pending) confirmPop.remove(); }, 200);
+  }
+
+  // ---------- status line: who is doing what, in one place ----------
+  // The mic only looks "live" (red, pulsing) while it is really listening. While Glance talks the listener is
+  // paused (so it never hears its own voice): the mic shows a quiet red outline, "on, your turn next".
+  type VoiceState = 'confirm' | 'speaking' | 'thinking' | 'listening' | 'hearing' | 'idle' | 'novoice';
+  let shownState: VoiceState | null = null;
+  // A short message that replaces the status for a few seconds (for example the microphone was blocked).
+  let note = '';
+  let noteTimer = 0;
+  function showNote(text: string) {
+    note = text;
+    window.clearTimeout(noteTimer);
+    noteTimer = window.setTimeout(() => { note = ''; paintStatus(); }, 5000);
+    paintStatus();
+  }
+  const miniBars = `<span class="vs-bars">${[6, 12, 18, 10, 14].map((h, k) => `<span style="height:${h}px;animation-delay:${(k * 0.12).toFixed(2)}s"></span>`).join('')}</span>`;
+  const STATE_ICON: Record<VoiceState, string> = {
+    confirm: icon('user', 16, 2.4),
+    speaking: miniBars,
+    thinking: `<span class="spinfast">${icon('think', 16, 2.4)}</span>`,
+    listening: '<span class="vs-dot"></span>',
+    hearing: miniBars,
+    idle: icon('mic', 16, 2.4),
+    novoice: icon('keyboard', 16, 2.2),
+  };
+  function paintStatus() {
+    let state: VoiceState;
+    let text: string;
+    if (note && !ctx.speaker.speaking) { state = 'novoice'; text = note; }
+    else if (pending) { state = 'confirm'; text = 'Send what you said?'; }
+    else if (ctx.speaker.speaking) { state = 'speaking'; text = micMuted ? 'Glance is speaking' : 'Glance is speaking, then your turn'; }
+    else if (thinking !== 'idle') { state = 'thinking'; text = thinking === 'look' ? 'Looking at the photo' : 'Thinking'; }
+    else if (!ctx.listener.supported) { state = 'novoice'; text = 'Voice is not available here: tap Type'; }
+    else if (!micMuted) { state = interim ? 'hearing' : 'listening'; text = interim ? 'Hearing you' : 'Listening, go ahead'; }
+    else { state = 'idle'; text = 'Tap the mic to talk'; }
+    status.dataset.state = state;
+    if (shownState !== state) { statusIc.innerHTML = STATE_ICON[state]; shownState = state; }
+    if (statusText.textContent !== text) statusText.textContent = text;
+    $v('[data-act=skip-voice]').classList.toggle('hidden', state !== 'speaking');
+    const live = state === 'listening' || state === 'hearing';
+    micBtn.classList.toggle('on', live);
+    micBtn.classList.toggle('armed', !micMuted && !live);
+    micBtn.setAttribute('aria-label', micMuted ? 'Microphone off. Tap to talk to Glance.'
+      : live ? 'Listening. Tap to turn the microphone off.' : 'Microphone on: listens when Glance stops. Tap to turn it off.');
   }
 
   // ---------- speech + listening ----------
@@ -206,31 +257,37 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   const offWord = ctx.speaker.onWord((text, idx) => {
     if (text !== speakingText) { speakingText = text; thinking = 'idle'; interim = ''; waitingIntro = false; }
     speakingAt = idx;
-    bars.classList.remove('idle');
     paintTranscript();
   });
-  const skipBtn = $v('[data-act=skip-voice]');
   const offSpeaking = ctx.speaker.onSpeaking((s) => {
-    skipBtn.classList.toggle('hidden', !s);
-    if (s) { ctx.listener.pause(); bars.classList.remove('idle'); return; }
+    if (s) { ctx.listener.pause(); paintStatus(); return; }
     // Speech is over (finished or skipped), so the intro is too: show what the models are really doing.
     waitingIntro = false;
     thinking = ctx.bus.phase;
     speakingAt = Number.MAX_SAFE_INTEGER;
     paintTranscript();
     speakingText = '';
-    bars.classList.add('idle');
     if (!micMuted) ctx.listener.resume();
+    paintStatus();
   });
   const offPhase = ctx.bus.onPhase((p) => { thinking = waitingIntro && p === 'idle' ? 'look' : p; paintTranscript(); });
 
   function listen() {
     if (!ctx.listener.supported) { micBtn.disabled = true; return; }
     ctx.listener.start({
-      onInterim: (t) => { interim = t; bars.classList.remove('idle'); paintTranscript(); },
+      onInterim: (t) => { interim = t; paintTranscript(); },
+      onError: (e) => {
+        // Blocked or unavailable microphone: turn the mic off and say so, instead of showing "Listening".
+        if (!/not-allowed|service-not-allowed|audio-capture|permission|denied/i.test(e)) return;
+        micMuted = true;
+        interim = '';
+        micBtn.setAttribute('aria-pressed', 'false');
+        ctx.listener.pause();
+        showNote('Microphone is blocked: allow it, or tap Type');
+      },
       onFinal: (t) => {
         interim = '';
-        bars.classList.add('idle');
+        paintStatus();
         if (!t.trim()) return;
         pending = t.trim();
         ctx.listener.pause();
@@ -459,12 +516,11 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       case 'camera': closeOverlay(); void openCam(); break;
       case 'mic':
         micMuted = !micMuted;
-        micBtn.classList.toggle('on', !micMuted);
         micBtn.setAttribute('aria-pressed', String(!micMuted));
-        micBtn.setAttribute('aria-label', micMuted ? 'Microphone off. Tap to talk to Glance.' : 'Microphone on. Tap to turn it off.');
         // Turning the mic on interrupts Glance, so it never listens to its own voice.
-        if (micMuted) ctx.listener.pause();
+        if (micMuted) { ctx.listener.pause(); interim = ''; }
         else { ctx.speaker.cancel(); ctx.listener.resume(); }
+        paintStatus();
         break;
       case 'replay': {
         const l = logLines[i];

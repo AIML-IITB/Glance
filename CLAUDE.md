@@ -50,6 +50,7 @@ Glance is a hands-free repair guide for the Firebase #BuildHybridAI hackathon (d
 - `maxLooks` (6) caps **new photos** only (first look included). Re-sending the last photo (highlights, "is this right?") is still a cloud call and counts in `state.looks`, but doesn't use up the cap.
 - Mics (loading, camera, talk) are `.mic-toggle`: off by default, tap to toggle; on = red, 1.22× and pulsing. The talk screen does not listen until the mic is tapped.
 - `src/ui/talk.ts`: the main screen.
+  - Status line above the dock (`paintStatus`): one place that says who is doing what: "Looking at the photo" / "Thinking", "Glance is speaking" with a Stop button, "Listening, go ahead" (red dot), "Hearing you", "Send what you said?", "Tap the mic to talk". The mic pulses red only while really listening; mic on while Glance talks shows a red outline ("armed"). A blocked microphone turns the mic off and says so.
   - Step pill, hero, transcript with karaoke.
   - Dock: back, cloud, mic, camera, done.
   - A spoken question shows a Retry/Confirm pop-up (`.q-pop`) before it is sent.

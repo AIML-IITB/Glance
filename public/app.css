@@ -217,8 +217,25 @@ svg { display: block; }
 .bars { height: 56px; display: flex; justify-content: center; align-items: center; gap: 5px; margin-top: 8px; }
 .bars span { display: block; width: 5px; border-radius: 3px; background: var(--tint); transform-origin: center; animation: bar .9s ease-in-out infinite; transition: background 400ms; }
 .bars.idle span { animation-play-state: paused; transform: scaleY(.3); opacity: .5; }
-.type-tab { align-self: center; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; margin: 6px 0; border-radius: 999px; border: none; background: rgba(255,255,255,.1); color: #C9CCD0; cursor: pointer; }
-.type-tab i { width: 22px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.35); }
+.type-tab { align-self: center; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 14px; margin: 6px 0; border-radius: 999px; border: none; background: rgba(255,255,255,.08); color: #C9CCD0; font: 600 13px Barlow, system-ui, sans-serif; cursor: pointer; }
+
+/* Status line above the dock: says who is doing what (src/ui/talk.ts paintStatus). */
+.voice-status { align-self: center; display: flex; justify-content: center; margin-top: 10px; min-height: 44px; }
+.vs-pill { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px 0 16px; border-radius: 999px; color: var(--muted); font: 600 15px Barlow, system-ui, sans-serif; transition: color 250ms, border-color 250ms; }
+.voice-status:not([data-state=speaking]) .vs-pill { padding-right: 16px; }
+.vs-ic { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; }
+.vs-bars { display: inline-flex; align-items: center; gap: 3px; height: 18px; }
+.vs-bars span { display: block; width: 3px; border-radius: 2px; background: currentColor; animation: bar .8s ease-in-out infinite; }
+.vs-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--rec); animation: pulse 1.2s ease-in-out infinite alternate; }
+.voice-status[data-state=speaking] .vs-pill { color: var(--tint); border-color: rgba(var(--tint-rgb), .45); }
+.voice-status[data-state=listening] .vs-pill, .voice-status[data-state=hearing] .vs-pill { color: #FF6B61; border-color: rgba(255, 59, 48, .5); }
+.voice-status[data-state=hearing] .vs-pill { color: var(--user); border-color: rgba(255, 122, 26, .5); }
+.voice-status[data-state=confirm] .vs-pill { color: var(--user); }
+.voice-status[data-state=thinking] .vs-pill { color: var(--text); }
+.vs-stop { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 14px; border-radius: 999px; border: none; background: rgba(255,255,255,.12); color: var(--text); font: 700 14px Barlow, system-ui, sans-serif; cursor: pointer; }
+.vs-stop i { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+.vs-stop:hover { background: rgba(255,255,255,.2); }
+@media (prefers-reduced-motion: reduce) { .vs-bars span, .vs-dot { animation: none !important; } }
 .dock { margin: 0 14px 34px; height: 92px; border-radius: 46px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; }
 .cloud-btn { color: var(--cloud); transition: background 300ms, color 300ms; }
 .cloud-btn[aria-pressed="true"] { background: var(--cloud); color: var(--bg); }
@@ -318,6 +335,8 @@ svg { display: block; }
 .mic-toggle { position: relative; flex: 0 0 auto; width: 56px; height: 56px; border-radius: 50%; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.08); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: transform 250ms var(--ease), background 250ms, color 250ms, border-color 250ms; }
 .mic-toggle:disabled { opacity: .4; cursor: default; }
 .mic-toggle.on { background: var(--rec); border-color: transparent; color: #fff; transform: scale(1.22); animation: micPulse 1.4s ease-out infinite; }
+/* Mic on but waiting for Glance to finish: on, not listening yet. */
+.mic-toggle.armed { background: rgba(255, 59, 48, .12); border: 2px solid var(--rec); color: var(--rec); transform: scale(1.08); }
 .dock .mic-toggle { width: 64px; height: 64px; }
 @media (prefers-reduced-motion: reduce) { .mic-toggle.on { animation: none; } }
 
