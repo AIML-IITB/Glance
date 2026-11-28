@@ -34,7 +34,9 @@ svg { display: block; }
   #app { height: min(100dvh - 32px, 900px); border-radius: 40px; border: 1px solid #1F2226; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
 }
 
-.screen { position: absolute; inset: 0; overflow: hidden; isolation: isolate; }
+/* clip, not hidden: a hidden box can still be scrolled by the browser (focusing the typed-question box scrolled the
+   talk screen 200px, hiding the step pill and leaving a blank strip at the bottom); a clipped box can't be scrolled. */
+.screen { position: absolute; inset: 0; overflow: clip; isolation: isolate; }
 .hidden { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cond { font-family: 'Barlow Condensed', Barlow, system-ui, sans-serif; font-variant-numeric: tabular-nums; }

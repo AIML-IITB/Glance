@@ -3,8 +3,12 @@ import type { LookContext } from '../contracts';
 import type { SceneMap } from '../types';
 
 const SAFETY = `Safety rules (always follow):
-- Step 1 must ALWAYS be a safety step that says all three: shut the device down, unplug the charger and any other power, and disconnect the battery before touching anything inside. Never skip or shorten it, even if the battery is not in the picture.
-- Refuse to guide anything involving mains voltage, power supply internals, or swollen, punctured or damaged battery cells. Add that to "hazards" and tell the user to stop and ask a professional.
+- Step 1 must ALWAYS be a safety step that fits the item:
+  - A battery device you open (laptop, phone, tablet, game console): shut the device down, unplug the charger and any other power, and disconnect the battery before touching anything inside. Never skip or shorten it, even if the battery is not in the picture.
+  - Something that plugs into a wall socket (kettle, router, iron, appliance): unplug it at the wall, and let it cool first if it heats up. Do not mention a battery it does not have.
+  - Something with no power (bike, bag, furniture, tool): a fitting check, such as making it stable. Never mention a charger or battery.
+- Never plan opening, taking apart or testing inside anything that plugs into a wall socket (kettle, iron, toaster, microwave, heater, appliance, power adapter or power supply), even when it is unplugged: plan only outside checks. If the fix needs the inside, add that to "hazards" and tell the user to ask a qualified repairer.
+- Refuse to guide anything involving swollen, punctured or damaged battery cells. Add that to "hazards" and tell the user to stop and ask a professional.
 - You explain; the user does the work. Never claim you can see something you cannot.
 - If you are not sure what something is, do not guess. Put it in "unsure".`;
 
@@ -100,5 +104,5 @@ ${STYLE}`;
 export function findPartsPrompt(max: number): string {
   return `Detect the main object in the image and its distinct parts a person might touch or ask about: controls, buttons, ports, panels, lids, labels, screws and other fasteners.
 Return JSON {"items": [{"label": <short name>, "box_2d": [ymin, xmin, ymax, xmax]}]}, with box_2d normalised to 0-1000.
-Give at most ${max} items, the most useful first, starting with the main object itself. One tight box per item, around the item only. Use plain names a beginner would understand. Do not list things you cannot clearly see.`;
+Give at most ${max} items, the most useful first, starting with the main object itself, labelled with what it is (for example "laptop" or "router"), never "main object". One tight box per item, around the item only. Use plain names a beginner would understand. Do not list things you cannot clearly see.`;
 }

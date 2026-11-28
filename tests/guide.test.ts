@@ -467,3 +467,25 @@ describe('regressions (fix/ui-talk-bugs)', () => {
     expect(session.state.currentStep).toBe(3);
   });
 });
+
+describe('look triggers for what the user is showing', () => {
+  const r = { action: 'answer' as const, say: 'x' };
+  it('"are these / is this … worn" questions look at the photo', () => {
+    for (const q of ['Are these pads worn out?', 'are those screws loose', 'Is this cable plugged in properly?', 'is it seated right', 'Does this look damaged?', 'how do these look']) {
+      expect(shouldLook({ reply: r, question: q, hits: [], lowScoreThreshold: 0.3 })).toEqual({ look: true, reason: 'user_asked' });
+    }
+  });
+  it('general questions still do not', () => {
+    for (const q of ['What tool do I need?', 'How close should the pads be to the rim?', 'what are these steps for']) {
+      expect(shouldLook({ reply: r, question: q, hits: [], lowScoreThreshold: 0.3 }).look).toBe(false);
+    }
+  });
+});
+
+describe('safety wording in prompts', () => {
+  it('the guide refuses opening wall-plugged appliances even when unplugged', () => {
+    const p = buildGuidePrompt({ question: 'q', hits: [], currentStep: null, totalSteps: 0, device: 'kettle', goal: 'g', recent: [] });
+    expect(p).toMatch(/never tell the user to open[^.]*wall socket[^.]*kettle/i);
+    expect(p).toMatch(/even when it is unplugged/);
+  });
+});

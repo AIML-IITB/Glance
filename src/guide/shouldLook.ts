@@ -1,7 +1,7 @@
 import type { ShouldLookFn } from '../contracts';
 
 const USER_LOOK =
-  /\b(look at|take a look|have a look|see this|see that|can you see|do you see|check this|check that|is this (the|right|correct|it)|is that (the|right|correct|it)|this the one|that the one|what is this|what's this|what does this)\b/i;
+  /\b(look at|take a look|have a look|see this|see that|can you see|do you see|check this|check that|is this (the|right|correct|it)|is that (the|right|correct|it)|this the one|that the one|what is this|what's this|what does this|(are (these|those)|is (this|that|it))( \w+){0,2} (right|correct|ok|okay|worn|damaged|broken|bad|good|fine|loose|tight|seated|plugged)|(does|do) (this|that|these|those|it) look|how (does|do) (this|that|these|those) look)\b/i;
 
 /** "Where is the …?" questions are answered with a highlighted photo rather than spoken directions. */
 const WHERE = /^\s*(where|which one|which part|which port|which screw|show me|point to|find)\b/i;

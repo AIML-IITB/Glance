@@ -384,7 +384,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       </form>
       <button class="back-voice" type="button" data-act="close-overlay">${icon('mic', 16)}Back to voice</button></section>`);
     const input = $<HTMLInputElement>(o, 'input');
-    window.setTimeout(() => input.focus(), 300);
+    window.setTimeout(() => input.focus({ preventScroll: true }), 300);
     $(o, 'form').addEventListener('submit', (e) => {
       e.preventDefault();
       const q = input.value.trim();
