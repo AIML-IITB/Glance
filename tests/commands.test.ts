@@ -62,10 +62,13 @@ describe('session voice commands', () => {
     await session.start(S.goal);
     const t = await session.ask('next');
     expect(session.state.currentStep).toBe(2);
-    expect(said.at(-1)).toMatch(/^Step 2\./);
+    expect(said.at(-1)).toBe(`Okay, next step. Step 2. ${S.steps[1].instruction}`);
     expect(t).toMatchObject({ source: 'rules', heard: 'next' });
-    await session.ask('go back');
+    // The conversation shows Glance's side; the step card shows the step being read.
+    expect(splitStepReading(t!.said, S.steps[1].instruction).rest).toBe('Okay, next step.');
+    const b = await session.ask('go back');
     expect(session.state.currentStep).toBe(1);
+    expect(splitStepReading(b!.said, S.steps[0].instruction).rest).toBe('Going back.');
     await session.ask('back');
     expect(said.at(-1)).toBe("You're on the first step.");
     expect(deps.guide).not.toHaveBeenCalled();
@@ -101,9 +104,16 @@ describe('session voice commands', () => {
     await session.start(S.goal);
     await session.ask('which screwdriver do I need');
     await session.ask('repeat that');
-    expect(said.at(-1)).toBe('From Nano.');
+    expect(said.at(-1)).toBe('Sure, again. From Nano.');
+    // Twice: still the original line, not "Sure, again. Sure, again. ...".
+    await session.ask('repeat');
+    expect(said.at(-1)).toBe('Sure, again. From Nano.');
     await session.ask('where am I');
     expect(said.at(-1)).toMatch(new RegExp(`^You're on step 1 of ${S.steps.length}\.`));
+    // Repeating a step reading still shows something in the conversation.
+    await session.ask('next');
+    const r = await session.ask('repeat');
+    expect(splitStepReading(r!.said, S.steps[1].instruction).rest).toBe('Sure, again. Okay, next step.');
   });
 
   it('slower/faster/stop/help', async () => {

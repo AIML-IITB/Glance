@@ -636,13 +636,20 @@ export function createSession(deps: SessionDeps): GlanceSession {
       const s = stepOf(state.scene, n);
       return s ? `Step ${n}. ${s.instruction}` : `Step ${n}.`;
     };
+    // A short line before the step reading, so the conversation shows Glance's side: the step card shows the step
+    // itself, and the transcript leaves a trailing "Step N. <instruction>" out.
+    const lead = (line: string, reading: string) => (/^Step \d+\./.test(reading) ? `${line} ${reading}` : reading);
     let photoAsk: Turn['photoAsk'];
+    let repeated = '';
     switch (cmd) {
-      case 'next': said = move(1); break;
+      case 'next': said = lead('Okay, next step.', move(1)); break;
       // Done at the user's word (no model, no cloud call); a photo to check it is offered, not required.
       case 'done': photoAsk = doneCheck(state.currentStep); said = doneLine(state.currentStep, () => move(1)); break;
-      case 'back': said = move(-1); break;
-      case 'repeat': said = lastSaid || 'I have not said anything yet.'; break;
+      case 'back': said = lead('Going back.', move(-1)); break;
+      case 'repeat':
+        repeated = lastSaid;
+        said = lastSaid ? `Sure, again. ${lastSaid}` : 'I have not said anything yet.';
+        break;
       case 'where': {
         const s = stepOf(state.scene, state.currentStep);
         said = total ? `You're on step ${state.currentStep} of ${total}. ${s?.instruction ?? ''}`.trim() : 'There are no steps yet.';
@@ -663,6 +670,8 @@ export function createSession(deps: SessionDeps): GlanceSession {
     notify();
     if (cmd === 'next' || cmd === 'back' || cmd === 'done') boxMissing();
     if (speak) await say(said);
+    // "Repeat" twice repeats the original line, not "Sure, again. Sure, again. ...".
+    if (repeated) lastSaid = repeated;
     return turn;
   }
 
