@@ -78,11 +78,19 @@ const crownLook: SceneUpdate = {
 const nearIds = S.steps.filter((x) => x.n === 1 || x.n === 2).flatMap((x) => [...x.partIds, ...x.fastenerIds]);
 
 describe('session boxes from locate', () => {
-  it('the first look does not call locate (findParts boxes the first photo)', async () => {
-    const loc = vi.fn(async () => ({}));
+  // From apratim-ui: right after the first look, the plan's own parts are boxed by name (ids), in the background.
+  it("the first look boxes the plan's parts by name", async () => {
+    const loc = vi.fn(async (_f: unknown, its: { id: string }[]) => Object.fromEntries(its.map((i) => [i.id, [1, 1, 50, 50] as Box])));
     const { session } = setup(crownLook, loc);
     await session.start(S.goal);
-    expect(loc).not.toHaveBeenCalled();
+    await session.whenBoxed();
+    expect(loc).toHaveBeenCalledOnce();
+    const sent = (loc.mock.calls[0][1] as { id: string }[]).map((i) => i.id);
+    for (const id of nearIds) expect(sent).toContain(id); // this step and the next first
+    expect(sent.slice(0, nearIds.length).sort()).toEqual([...new Set(nearIds)].sort());
+    expect(session.lastPhoto!.marks.length).toBeGreaterThan(0);
+    expect(session.lastPhoto!.marks.every((m) => m.id)).toBe(true);
+    expect(session.lastPhoto!.locating).toBe(false);
   });
 
   it("replaces the look's highlight boxes with the located ones, in the background", async () => {
@@ -95,7 +103,8 @@ describe('session boxes from locate', () => {
     expect(t?.look).toMatchObject({ ok: true, reusedPhoto: true });
     expect(session.lastPhoto!.locating).toBe(true);
     expect(t!.highlights).toEqual([]); // no wrong box shown meanwhile
-    const sent = loc.mock.calls[0][1] as { id: string; name: string }[];
+    // The look's own locate call (the first look's call boxes the plan).
+    const sent = loc.mock.calls.map((c) => c[1] as { id: string; name: string }[]).find((its) => its.some((i) => i.name === 'crown'))!;
     expect(sent[0]).toMatchObject({ name: 'crown' });
     for (const id of nearIds) expect(sent.map((i) => i.id)).toContain(id);
     notified.mockClear();

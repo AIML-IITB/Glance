@@ -143,3 +143,76 @@ describe('session: highlight picked on the device', () => {
     expect(session.shown()).toMatchObject({ from: 'device', marks: [{ label: 'CO2 horn' }] });
   });
 });
+
+// ---------- from apratim-ui: boxes named after the plan, "where is" on the device ----------
+// main's locate returns boxes by id; the fake answers with the boxes the test knows for the items asked about.
+function setupLocate(scene: SceneMap, replies: GuideReply[] = [], found: Focus[] = boxes) {
+  const said: string[] = [];
+  const frame: Frame = { base64: 'x', mimeType: 'image/jpeg', width: 4, height: 3 };
+  const deps: SessionDeps = {
+    camera: { start: async () => {}, stop: () => {}, active: true, capture: vi.fn(async () => frame) },
+    firstLook: vi.fn(async () => structuredClone(scene)),
+    lookAgain: vi.fn(async () => ({ answer: 'From the cloud.', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [] })),
+    mergeUpdate: (s) => s,
+    chunkScene,
+    retriever: { mode: 'bm25', index: vi.fn(async () => {}), search: vi.fn(async () => []) },
+    guide: vi.fn(async () => ({ reply: replies.shift() ?? { action: 'answer' as const, say: 'ok' }, source: 'on_device' as const })),
+    shouldLook: (args) => (/^where/i.test(args.question) ? { look: true, reason: 'location' } : args.reply.action === 'need_look' ? { look: true, reason: 'model_asked' } : { look: false }),
+    sceneModel: { generateContent: vi.fn() } as never,
+    guideModel: { generateContent: vi.fn() } as never,
+    locate: vi.fn(async (_f: Frame, items: { id: string }[]) =>
+      Object.fromEntries(found.filter((b) => b.id && items.some((i) => i.id === b.id)).map((b) => [b.id!, b.box]))),
+    speaker: { speaking: false, cancel() {}, say: async (t: string) => { said.push(t); } },
+    settings: { lowScoreThreshold: 0.3, maxLooks: 6 },
+  };
+  return { deps, said, session: createSession(deps) };
+}
+
+describe('session: boxes named after the plan', () => {
+  const sc = { ...extinguishers(), chosen: 'c2', chosenByUser: true, steps: extinguishers().choices![1].steps };
+  it('the first look boxes the plan by name, with ids', async () => {
+    const { session } = setupLocate(sc);
+    await session.start('g');
+    await session.whenBoxed();
+    expect(session.lastPhoto!.marks.every((x) => x.id)).toBe(true);
+    // Another item's parts are not asked for (only the parts in use, and the items themselves).
+    expect(session.lastPhoto!.marks.map((x) => x.id)).not.toContain('p1');
+  });
+  it('"where is the pin?" on a boxed part answers on the device, no cloud call', async () => {
+    const { session, deps } = setupLocate(sc, [{ action: 'need_look', say: 'Let me check.', look_for: 'pin' }]);
+    await session.start('g');
+    await session.whenBoxed();
+    const t = await session.ask('where is the safety pin?');
+    expect(deps.lookAgain).not.toHaveBeenCalled();
+    expect(t?.localMarks?.map((x) => x.id)).toEqual(['p2']);
+    expect(t?.said).toBe("It's highlighted on the photo: the CO2 safety pin and seal, top of the black one, by the handle.");
+    expect(session.shown()).toMatchObject({ from: 'device', marks: [{ id: 'p2' }] });
+  });
+  it('"where is" about a part not boxed still asks the cloud', async () => {
+    const { session, deps } = setupLocate(sc, [{ action: 'answer', say: 'It is on the right.', kind: 'location' }], boxes.filter((b) => b.id !== 'p3'));
+    await session.start('g');
+    await session.whenBoxed();
+    await session.ask('where is the horn?');
+    expect(deps.lookAgain).toHaveBeenCalledOnce();
+  });
+  it('a part that is not on the photo gets a photo offer, not a cloud call', async () => {
+    const s2 = structuredClone(sc);
+    s2.parts.push({ id: 'p6', name: 'Pressure gauge', where: 'top', purpose: 'shows pressure', of: 'c2' });
+    const { session, deps } = setupLocate(s2);
+    await session.start('g');
+    await session.whenBoxed();
+    const t = await session.ask('what should the pressure gauge read?');
+    expect(deps.lookAgain).not.toHaveBeenCalled();
+    expect(t?.photoHint).toBe('the Pressure gauge');
+  });
+  it('a step change boxes the new step\'s parts that are missing', async () => {
+    const { session, deps } = setupLocate(sc, [], boxes.filter((b) => b.id !== 'p3'));
+    await session.start('g');
+    await session.whenBoxed();
+    (deps.locate as ReturnType<typeof vi.fn>).mockClear();
+    await session.ask('next');
+    await session.whenBoxed();
+    expect(deps.locate).toHaveBeenCalledOnce(); // step 3 holds the horn, which was not found
+    expect((deps.locate as ReturnType<typeof vi.fn>).mock.calls[0][1].map((i: { id: string }) => i.id)).toContain('p3');
+  });
+});

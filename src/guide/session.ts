@@ -4,10 +4,13 @@ import type {
 } from '../contracts';
 import { PHOTO_SKIPPED } from '../contracts';
 import { HELP_TEXT, parseCommand, type Command } from './commands';
-import { addMarks, defaultMarks, pickMarks } from './focus';
+import { addMarks, chosenOf, defaultMarks, namedMarks, namedPart, partsInUse, pickMarks } from './focus';
 import { buildSheet } from './prompt';
 import { needsFreshPhoto } from './shouldLook';
 import type { Box, Focus, Frame, GuideReply, Hit, LookReason, SceneMap, SceneUpdate, Session, Step, Turn } from '../types';
+
+/** Something the locate call boxes by name: a part, fastener or choice, with its id. */
+type LocateItem = { id: string; name: string; where?: string };
 
 export interface SessionDeps {
   camera: Camera;
@@ -170,12 +173,75 @@ export function createSession(deps: SessionDeps): GlanceSession {
   // The frame a turn's cloud highlights were found on (boxes only fit their own photo).
   const turnFrame = new WeakMap<Turn, Frame>();
 
+  // Locate calls still running on each photo (the first look's, a look's re-boxing, a step change's): they overlap.
+  const pending = new WeakMap<LastPhoto, number>();
+  const beginLocate = (photo: LastPhoto) => {
+    pending.set(photo, (pending.get(photo) ?? 0) + 1);
+    photo.locating = true;
+  };
+  const endLocate = (photo: LastPhoto) => {
+    const n = Math.max(0, (pending.get(photo) ?? 1) - 1);
+    pending.set(photo, n);
+    photo.locating = n > 0;
+    notify();
+  };
+  const track = (run: Promise<void>) => {
+    boxing = Promise.all([boxing, run]).then(() => undefined);
+  };
+
+  /** What to box on a photo, most useful first: the items, then the parts of this step and the next, then the rest. */
+  function locateItems(scene: SceneMap, onlyNear = false): LocateItem[] {
+    const out: LocateItem[] = [];
+    const seen = new Set<string>();
+    const add = (id: string, name: string, where?: string) => {
+      if (seen.has(id) || !name) return;
+      seen.add(id);
+      out.push({ id, name, where });
+    };
+    const chosen = chosenOf(scene);
+    if (onlyNear) { if (chosen) add(chosen.id, chosen.label, chosen.tell); }
+    else for (const c of scene.choices ?? []) add(c.id, c.label, c.tell);
+    const near = scene.steps.filter((s) => s.n === state.currentStep || s.n === state.currentStep + 1);
+    const byId = new Map(scene.parts.map((p) => [p.id, p]));
+    for (const s of near) for (const id of s.partIds) { const p = byId.get(id); if (p) add(p.id, p.name, p.where); }
+    for (const s of near) for (const id of s.fastenerIds) { const f = scene.fasteners.find((x) => x.id === id); if (f) add(f.id, f.type, f.where); }
+    if (onlyNear) return out;
+    for (const p of partsInUse(scene)) add(p.id, p.name, p.where);
+    for (const f of scene.fasteners) add(f.id, f.type, f.where);
+    return out;
+  }
+
   /**
-   * Re-boxes a look's highlights with the separate locate call, in the background, and also boxes the parts of the
-   * current and next step by their known names (so "what do I pull out first?" can light up the safety pin after an
-   * on-device answer). While it runs, `turn.highlights` is empty, so a wrongly named box never flashes up; if the call
-   * fails, the look's own boxes are put back.
+   * Boxes the plan's own items by name on a photo, in the background (from Apratim's apratim-ui branch). Named boxes
+   * have ids, so the on-device highlight can tell parts apart. After the first look they replace every goal-free
+   * findParts box; later, only one with the same name gives way.
    */
+  function boxPhoto(photo: LastPhoto, items: LocateItem[], replaceUnnamed = false) {
+    if (!deps.locate || !items.length) return;
+    const wanted = items.slice(0, 20);
+    beginLocate(photo);
+    notify();
+    track(deps.locate(photo.frame, wanted)
+      .then((found) => {
+        const named: Focus[] = wanted.filter((i) => found[i.id]).map((i) => ({ label: i.name, id: i.id, box: found[i.id] }));
+        if (!named.length) return;
+        const names = new Set(named.map((m) => m.label.toLowerCase()));
+        const kept = photo.marks.filter((m) => m.id || (!replaceUnnamed && !names.has(m.label.toLowerCase())));
+        photo.marks = addMarks({ frame: photo.frame, marks: kept }, photo.frame, named).marks;
+      })
+      .catch((e) => console.warn('Glance: locating parts failed', e))
+      .finally(() => endLocate(photo)));
+  }
+
+  /** After a step change: box the new step's parts that are not on the photo yet. */
+  function boxMissing() {
+    const photo = lastPhoto;
+    const scene = state.scene;
+    if (!photo || !scene || photo.locating) return;
+    const missing = locateItems(scene, true).filter((i) => !photo.marks.some((m) => m.id === i.id) && !scene.choices?.some((c) => c.id === i.id));
+    boxPhoto(photo, missing);
+  }
+
   /**
    * A look's highlights join the photo's boxes, so a follow-up ("how do I disconnect it?") can mark the part the
    * cloud pointed at. One naming a known part takes that box's place (and its id). From Apratim's apratim-ui branch.
@@ -185,6 +251,12 @@ export function createSession(deps: SessionDeps): GlanceSession {
     photo.marks = addMarks({ frame: photo.frame, marks: photo.marks }, photo.frame, highlights.map((h) => ({ ...h }))).marks;
   }
 
+  /**
+   * Re-boxes a look's highlights with the separate locate call, in the background, and also boxes the parts of the
+   * current and next step by their known names (so "what do I pull out first?" can light up the safety pin after an
+   * on-device answer). While it runs, `turn.highlights` is empty, so a wrongly named box never flashes up; if the call
+   * fails, the look's own boxes are put back.
+   */
   function boxTurn(turn: Turn, photo: LastPhoto, highlights: Focus[]) {
     if (!deps.locate || !state.scene) {
       rememberHighlights(photo, highlights);
@@ -209,8 +281,8 @@ export function createSession(deps: SessionDeps): GlanceSession {
     }
     const wanted = items.slice(0, 20);
     turn.highlights = highlights.length ? [] : undefined;
-    photo.locating = true;
-    boxing = deps.locate(photo.frame, wanted)
+    beginLocate(photo);
+    track(deps.locate(photo.frame, wanted)
       .then((found) => {
         const fresh = highlights.flatMap((h, i) => (found[`h${i}`] ? [{ label: h.label, box: found[`h${i}`] }] : []));
         turn.highlights = fresh.length ? fresh : undefined;
@@ -225,10 +297,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
         turn.highlights = highlights.length ? highlights : undefined;
         rememberHighlights(photo, highlights);
       })
-      .finally(() => {
-        photo.locating = false;
-        notify();
-      });
+      .finally(() => endLocate(photo)));
   }
 
   /**
@@ -300,6 +369,8 @@ export function createSession(deps: SessionDeps): GlanceSession {
       throw new Error(`first look failed: ${errMsg(e)}`);
     }
     const scene = state.scene!;
+    // Box the plan's own parts (and the items to choose from) by name, while the intro is spoken.
+    if (lastPhoto) boxPhoto(lastPhoto, locateItems(scene), true);
     const first = stepOf(scene, 1);
     const said = introLine(scene, first);
     state.turns.push({ at: Date.now(), heard: g, said, action: 'answer', source: 'rules', chunkIds: [], look: { reason: 'start', ms: Date.now() - t0, ok: true }, ms: Date.now() - t0, step: 1, kind: first?.kind });
@@ -395,7 +466,26 @@ export function createSession(deps: SessionDeps): GlanceSession {
     const turn: Turn = { at: t0, heard: q, said: reply.say, action: reply.action, source, chunkIds: hits.map((h) => h.chunk.id), ms: 0, step: state.currentStep, kind: reply.kind ?? stepOf(scene, state.currentStep)?.kind };
     const decision = deps.shouldLook({ reply, question: q, hits, lowScoreThreshold: settings.lowScoreThreshold });
     let look = decision.look;
-    if (reply.action === 'step_done') {
+    const done = reply.action === 'step_done';
+    // Highlight from the boxes already on the photo: the part the question names, else the part the reply names,
+    // else the previous highlight for "it". Not for "done": Nano's wording may name a part of the finished step, and
+    // the photo would cover the next step's card.
+    const known = lastPhoto?.marks ?? [];
+    const previous = previousMarks();
+    const local = known.length && !done ? pickMarks({ scene, marks: known, heard: q, said: reply.say, previous }) : [];
+    if (look && !done && decision.reason === 'location') {
+      // "Where is / which / what do I pull" about a part already boxed: shown on the photo, no cloud call (from
+      // apratim-ui). The part the question names decides; the reply's part only if the question names none.
+      const fromQuestion = known.length ? pickMarks({ scene, marks: known, heard: q, said: '', previous }) : [];
+      const shownHere = fromQuestion.length ? fromQuestion : namedPart(scene, q) ? [] : local;
+      if (shownHere.length) {
+        look = false;
+        turn.localMarks = shownHere;
+        // Nano wanted to look, but the part is already boxed: point at it instead.
+        if (reply.action === 'need_look') turn.said = pointAt(scene, shownHere);
+      }
+    }
+    if (done) {
       // Done is taken at the user's word (no cloud call); a photo to check it is offered, not required.
       look = false;
       turn.photoHint = DONE_HINT;
@@ -405,14 +495,13 @@ export function createSession(deps: SessionDeps): GlanceSession {
       turn.said = doneLine(state.currentStep, () => (n === state.currentStep ? '' : `Step ${n}. ${sentence(stepOf(scene, n)?.instruction ?? '')}`.trim()));
     }
     // Nano's own photo suggestion, except on "done" (the next step's card must stay in view; "done" has its own check).
-    if (!look && reply.photo_hint && reply.action !== 'step_done') turn.photoHint = reply.photo_hint;
-    // No look: highlight from the boxes already on the photo (the part the question names, else the part the reply
-    // names, else the previous highlight for "it"). No cloud call. Not for "done": Nano's wording may name a part of
-    // the finished step, and the photo would cover the next step's card.
-    const known = lastPhoto?.marks ?? [];
-    if (!look && known.length && reply.action !== 'step_done') {
-      const local = pickMarks({ scene, marks: known, heard: q, said: reply.say, previous: previousMarks() });
-      if (local.length) turn.localMarks = local;
+    if (!look && reply.photo_hint && !done) turn.photoHint = reply.photo_hint;
+    if (!look && !turn.localMarks && local.length) turn.localMarks = local;
+    // A question about a part of the job that isn't boxed on the photo: a photo of it would let Glance show it.
+    // Not while boxes are still being found (it may be on the photo after all).
+    if (!look && !done && !turn.photoHint && !turn.localMarks && lastPhoto && !lastPhoto.locating) {
+      const part = namedPart(scene, q);
+      if (part && !known.some((m) => m.id === part.id) && !namedMarks(known, part.name).length) turn.photoHint = `the ${part.name}`;
     }
     // A location question is answered by the highlighted photo, so the device's spoken directions are skipped.
     if (look && decision.reason === 'location') turn.said = '';
@@ -424,6 +513,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
       state.currentStep = clampStep(state.currentStep + 1);
       // Filed under the new step, like the "done" command, so the reply shows with the step it reads out.
       turn.step = state.currentStep;
+      boxMissing();
     }
     if (look) {
       const r = await doLook(decision.reason ?? 'model_asked', reply.look_for ?? q, q);
@@ -528,6 +618,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
     }
     state.turns.push(turn);
     notify();
+    if (cmd === 'next' || cmd === 'back' || cmd === 'done') boxMissing();
     if (speak) await say(said);
     return turn;
   }
@@ -542,6 +633,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
     if (n === state.currentStep) return;
     state.currentStep = n;
     notify();
+    boxMissing();
     const s = stepOf(state.scene, n);
     if (s) await say(`Step ${n}. ${s.instruction}`);
   }
@@ -580,6 +672,18 @@ const sentence = (t: string) => {
   const s = t.trim();
   return !s || /[.!?]$/.test(s) ? s : `${s}.`;
 };
+
+const joinAnd = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+
+/** "It's highlighted on the photo: the safety pin, at the top by the handle." (from apratim-ui) */
+function pointAt(scene: SceneMap, marks: Focus[]): string {
+  const where = (m: Focus) => scene.parts.find((p) => p.id === m.id)?.where;
+  if (marks.length === 1) {
+    const w = where(marks[0]);
+    return `It's highlighted on the photo: the ${marks[0].label}${w ? `, ${w.charAt(0).toLowerCase()}${w.slice(1).replace(/[.]+$/, '')}` : ''}.`;
+  }
+  return `I've highlighted ${marks.length === 2 ? 'both' : 'all'} on the photo: the ${joinAnd(marks.map((m) => m.label))}. Tell me which one you mean.`;
+}
 
 /** The spoken opening: the cloud's summary (or what it sees), the main hazard, then step one. */
 export function introLine(scene: SceneMap, first: Step | null): string {
