@@ -1,6 +1,6 @@
 // Cloud looks: image first, then text; defensive parsing; retry on 429 / network errors.
 import type { FirstLookFn, LookAgainFn, ModelLike, ModelPart } from '../contracts';
-import type { Box, Fastener, Focus, Frame, Note, Part, SceneMap, SceneUpdate, Step, StepKind } from '../types';
+import type { Box, Choice, Fastener, Focus, Frame, Note, Part, SceneMap, SceneUpdate, Step, StepKind } from '../types';
 import { findPartsPrompt, firstLookPrompt, lookAgainPrompt, locatePrompt } from './prompt';
 
 export interface LookOptions {
@@ -111,6 +111,8 @@ function parseParts(raw: unknown, remap?: Map<string, string>): Part[] {
     const p: Part = { id: asStr(r.id), name, where: asStr(r.where), purpose: asStr(r.purpose) };
     const box = parseBox(r.box);
     if (box) p.box = box;
+    const of = asStr(r.of);
+    if (of) p.of = of;
     out.push(p);
   }
   return uniquify(out, 'p', remap);
@@ -216,17 +218,22 @@ export function parseSceneMap(text: string, goal: string): SceneMap {
   }
   const refs = (ids: string[], remap: Map<string, string>, known: Set<string>) =>
     [...new Set(ids.map((id) => remap.get(id) ?? id))].filter((id) => known.has(id));
-  const steps = parseSteps(o.steps).map((s) => ({
+  const fixSteps = (raw: unknown) => parseSteps(raw).map((s) => ({
     ...s,
     // Step 1 is always the safety step: something the user does.
     ...(s.n === 1 ? { kind: 'action' as const } : {}),
     partIds: refs(s.partIds, partRemap, partIds),
     fastenerIds: refs(s.fastenerIds, fastRemap, fastenerIds),
   }));
+  // Several similar items (from apratim-ui): each has its own steps; the plan starts with the best fit (the first).
+  const choices = parseChoices(o.choices, fixSteps);
+  const choiceIds = new Set(choices.map((c) => c.id));
+  for (const p of parts) if (p.of && !choiceIds.has(p.of)) delete p.of;
+  const steps = choices.length ? choices[0].steps : fixSteps(o.steps);
   return {
     id: newId(),
     goal: goal.trim() || asStr(o.goal),
-    device: asStr(o.device) || 'Unknown device',
+    device: (choices.length ? choices[0].device : '') || asStr(o.device) || 'Unknown device',
     ...(asStr(o.summary) ? { summary: asStr(o.summary) } : {}),
     parts,
     fasteners,
@@ -234,9 +241,29 @@ export function parseSceneMap(text: string, goal: string): SceneMap {
     hazards: asStrArr(o.hazards),
     unsure: asStrArr(o.unsure),
     notes: parseNotes(o.notes),
+    ...(choices.length ? { choices, chosen: choices[0].id } : {}),
     version: 1,
     createdAt: Date.now(),
   };
+}
+
+export const MAX_CHOICES = 3;
+
+/** Several similar items, each with its own plan. One item alone is not a choice. Ids are c1, c2, ... in order. */
+export function parseChoices(raw: unknown, steps: (raw: unknown) => Step[] = parseSteps): Choice[] {
+  const out: Choice[] = [];
+  for (const r of asArr(raw)) {
+    if (!isRec(r)) continue;
+    const label = asStr(r.label);
+    const s = steps(r.steps);
+    if (!label || !s.length) continue;
+    const c: Choice = { id: `c${out.length + 1}`, label, tell: asStr(r.tell), aliases: asStrArr(r.aliases), device: asStr(r.device) || label, steps: s };
+    const notes = parseNotes(r.notes);
+    if (notes.length) c.notes = notes;
+    out.push(c);
+    if (out.length >= MAX_CHOICES) break;
+  }
+  return out.length >= 2 ? out : [];
 }
 
 const NO_ANSWER = "I couldn't tell from that picture. Can you show it again?";

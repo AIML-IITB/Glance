@@ -4,10 +4,11 @@ import type {
 } from '../contracts';
 import { PHOTO_SKIPPED } from '../contracts';
 import { HELP_TEXT, parseCommand, type Command } from './commands';
-import { addMarks, chosenOf, defaultMarks, namedMarks, namedPart, partsInUse, pickMarks } from './focus';
+import { addMarks, applyChoice, chosenOf, defaultMarks, matchChoice, namedMarks, namedPart, partsInUse, pickMarks } from './focus';
+import { tokenize } from '../rag/bm25';
 import { buildSheet } from './prompt';
 import { needsFreshPhoto } from './shouldLook';
-import type { Box, Focus, Frame, GuideReply, Hit, LookReason, SceneMap, SceneUpdate, Session, Step, Turn } from '../types';
+import type { Box, Choice, Focus, Frame, GuideReply, Hit, LookReason, SceneMap, SceneUpdate, Session, Step, Turn } from '../types';
 
 /** Something the locate call boxes by name: a part, fastener or choice, with its id. */
 type LocateItem = { id: string; name: string; where?: string };
@@ -108,6 +109,11 @@ export interface GlanceSession {
 }
 
 const errMsg = (e: unknown) => String((e as any)?.message ?? e);
+const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four'];
+
+/** Words that only say "I'm using that one": with nothing else, the turn is a choice, not a question (apratim-ui). */
+const CHOICE_FILLER = new Set(['use', 'using', 'im', 'm', 'work', 'working', 'with', 'have', 'got', 'one', 'go', 'going',
+  'take', 'pick', 'picked', 'choose', 'mine', 'okay', 'ok', 'yes', 'yeah', 'extinguisher', 'here', 'hand', 'hold', 'holding', 'let', 's', 'lets']);
 
 export function createSession(deps: SessionDeps): GlanceSession {
   const { settings } = deps;
@@ -400,6 +406,35 @@ export function createSession(deps: SessionDeps): GlanceSession {
     await say(said);
   }
 
+  /**
+   * The user said which of several items they are using: switch the plan on the device, no cloud call (from
+   * apratim-ui). "I'm using the CO2 one" alone is answered here (confirm, read step one); with a question as well
+   * ("where's the pin on the CO2 one") the question goes on to the guide with the new plan, after `prefix`.
+   */
+  async function switchTo(c: Choice, q: string, t0: number): Promise<{ turn: Turn | null; prefix: string }> {
+    const scene = state.scene!;
+    const same = scene.chosen === c.id;
+    state.scene = applyChoice(scene, c.id, true);
+    if (!same) {
+      state.currentStep = 1;
+      await reindex();
+      boxMissing();
+    }
+    const prefix = same ? `Good, the ${c.label}.` : `Okay, the ${c.label}. I've switched the steps to it.`;
+    const label = new Set(tokenize([c.label, ...c.aliases].join(' ').replace(/co₂/gi, 'co2')));
+    const rest = tokenize(q.replace(/co₂/gi, 'co2')).filter((w) => !label.has(w) && !CHOICE_FILLER.has(w));
+    if (rest.length) return { turn: null, prefix };
+    const s = stepOf(state.scene, state.currentStep);
+    const said = `${prefix} ${s ? `Step ${NUMBER_WORDS[s.n] ?? s.n}. ${s.instruction}` : ''}`.trim();
+    const turn: Turn = { at: t0, heard: q, said, action: 'answer', source: 'rules', chunkIds: [], ms: Date.now() - t0, step: state.currentStep, kind: s?.kind };
+    const mark = lastPhoto?.marks.find((m) => m.id === c.id);
+    if (mark) turn.localMarks = [mark];
+    state.turns.push(turn);
+    notify();
+    await say(said);
+    return { turn, prefix };
+  }
+
   /** The highlight from the previous answer, for "and how do I pull it?". */
   const previousMarks = (): Focus[] | undefined => {
     const t = state.turns.at(-1);
@@ -435,6 +470,14 @@ export function createSession(deps: SessionDeps): GlanceSession {
     const cmd = parseCommand(q);
     if (cmd) return runCommand(cmd, q);
     const t0 = Date.now();
+    // Several similar items: "the CO2 one" switches the plan on the device first.
+    let prefix = '';
+    const choice = matchChoice(state.scene.choices, q);
+    if (choice && !(state.scene.chosen === choice.id && state.scene.chosenByUser)) {
+      const r = await switchTo(choice, q, t0);
+      if (r.turn) return r.turn;
+      prefix = r.prefix;
+    }
     let hits: Hit[] = [];
     try {
       hits = await deps.retriever.search(q, 4);
@@ -463,7 +506,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
       reply = { action: 'need_look', say: 'Let me take a look.', look_for: q };
       source = 'rules';
     }
-    const turn: Turn = { at: t0, heard: q, said: reply.say, action: reply.action, source, chunkIds: hits.map((h) => h.chunk.id), ms: 0, step: state.currentStep, kind: reply.kind ?? stepOf(scene, state.currentStep)?.kind };
+    const turn: Turn = { at: t0, heard: q, said: `${prefix} ${reply.say}`.trim(), action: reply.action, source, chunkIds: hits.map((h) => h.chunk.id), ms: 0, step: state.currentStep, kind: reply.kind ?? stepOf(scene, state.currentStep)?.kind };
     const decision = deps.shouldLook({ reply, question: q, hits, lowScoreThreshold: settings.lowScoreThreshold });
     let look = decision.look;
     const done = reply.action === 'step_done';
@@ -482,7 +525,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
         look = false;
         turn.localMarks = shownHere;
         // Nano wanted to look, but the part is already boxed: point at it instead.
-        if (reply.action === 'need_look') turn.said = pointAt(scene, shownHere);
+        if (reply.action === 'need_look') turn.said = `${prefix} ${pointAt(scene, shownHere)}`.trim();
       }
     }
     if (done) {
@@ -504,7 +547,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
       if (part && !known.some((m) => m.id === part.id) && !namedMarks(known, part.name).length) turn.photoHint = `the ${part.name}`;
     }
     // A location question is answered by the highlighted photo, so the device's spoken directions are skipped.
-    if (look && decision.reason === 'location') turn.said = '';
+    if (look && decision.reason === 'location') turn.said = prefix;
     state.turns.push(turn);
     notify();
     if (turn.said) await say(turn.said);
@@ -537,9 +580,9 @@ export function createSession(deps: SessionDeps): GlanceSession {
         turn.said = `${turn.said} ${back}${offer}`.trim();
         notify();
         await say(`${back}${offer}`);
-      } else if (!turn.said) {
+      } else if (!turn.said || turn.said === prefix) {
         // No photo answer (look failed or skipped): fall back to the device's spoken directions.
-        turn.said = reply.say;
+        turn.said = `${prefix} ${reply.say}`.trim();
         notify();
         await say(reply.say);
       }
@@ -685,12 +728,24 @@ function pointAt(scene: SceneMap, marks: Focus[]): string {
   return `I've highlighted ${marks.length === 2 ? 'both' : 'all'} on the photo: the ${joinAnd(marks.map((m) => m.label))}. Tell me which one you mean.`;
 }
 
-/** The spoken opening: the cloud's summary (or what it sees), the main hazard, then step one. */
+/**
+ * The spoken opening: the cloud's summary (or what it sees), which item (if there are several, from apratim-ui), the
+ * main hazard, then step one.
+ */
 export function introLine(scene: SceneMap, first: Step | null): string {
-  const opening = sentence(scene.summary ?? `This looks like ${scene.device}`);
+  const cs = scene.choices ?? [];
+  // With several items Glance asks which one itself: drop the cloud's own "tell me which one" from the summary.
+  const summary = cs.length >= 2 && scene.summary
+    ? (scene.summary.match(/[^.!?]+[.!?]*/g) ?? []).filter((x) => !/\b(which|tell me)\b/i.test(x)).join(' ').replace(/\s+/g, ' ').trim()
+    : scene.summary;
+  const opening = sentence(summary || `This looks like ${scene.device}`);
+  const chosen = chosenOf(scene);
+  const which = cs.length >= 2 && chosen
+    ? `${scene.summary ? '' : `I can see ${NUMBER_WORDS[cs.length] ?? cs.length}: ${joinAnd(cs.map((c) => `the ${c.label}`))}. `}Which one are you using${cs.length === 2 ? `, the ${cs[0].label} or the ${cs[1].label}` : ''}? Until you say, I'll go with the ${chosen.label}.`
+    : '';
   const hazard = scene.hazards[0] ? `Be careful: ${sentence(scene.hazards[0].charAt(0).toLowerCase() + scene.hazards[0].slice(1))}` : '';
   const next = first ? `Step one. ${sentence(first.instruction)}` : 'Tell me what you would like to do first.';
-  return [opening, hazard, next].filter(Boolean).join(' ');
+  return [opening, which, hazard, next].filter(Boolean).join(' ');
 }
 
 /** The photo offered after "done": a quiet check, shown under the step rather than in place of it. */

@@ -8,6 +8,7 @@ const PART = {
     name: str('Plain name, e.g. "M.2 SSD".'),
     where: str('Where it is in the picture, in plain words (no numbers or coordinates).'),
     purpose: str('What it does, one short line.'),
+    of: str('Only when there are choices: the id of the choice this part belongs to (c1, c2, ...). Empty if it is shared or there are no choices.'),
   },
   required: ['id', 'name', 'where', 'purpose'],
 };
@@ -51,6 +52,28 @@ const NOTES = {
   },
 };
 
+/** Several similar items the user could mean, each with its own plan (from Apratim's apratim-ui branch). */
+const CHOICES = {
+  type: 'array',
+  description: 'Only if the picture shows several similar items the user could be working with (for example two extinguishers). One entry per item, at most 3. Empty otherwise.',
+  items: {
+    type: 'object',
+    properties: {
+      label: str('What the user would call it, e.g. "CO2 extinguisher".'),
+      tell: str('How to tell it apart in the picture, in words, e.g. "the black one on the right, with a horn".'),
+      aliases: { type: 'array', items: { type: 'string' }, description: 'Other words a user might use for it: "carbon dioxide", "black one", "right one".' },
+      device: str('What this item is, as specifically as you can see.'),
+      steps: { type: 'array', items: STEP },
+      notes: {
+        type: 'array',
+        description: 'Likely questions about this item only, with short spoken answers.',
+        items: { type: 'object', properties: { q: str('A likely question.'), a: str('Its short spoken answer.') }, required: ['q', 'a'] },
+      },
+    },
+    required: ['label', 'tell', 'aliases', 'device', 'steps', 'notes'],
+  },
+};
+
 /** SceneMap without id, version, createdAt (the code adds those). */
 export const SCENE_MAP_SCHEMA: Record<string, unknown> = {
   type: 'object',
@@ -64,8 +87,9 @@ export const SCENE_MAP_SCHEMA: Record<string, unknown> = {
     hazards: strArray,
     unsure: strArray,
     notes: NOTES,
+    choices: CHOICES,
   },
-  required: ['goal', 'device', 'summary', 'parts', 'fasteners', 'steps', 'hazards', 'unsure', 'notes'],
+  required: ['goal', 'device', 'summary', 'parts', 'fasteners', 'steps', 'hazards', 'unsure', 'notes', 'choices'],
 };
 
 export const SCENE_UPDATE_SCHEMA: Record<string, unknown> = {

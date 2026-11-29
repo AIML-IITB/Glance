@@ -1,5 +1,6 @@
 import type { Chunk, Fastener, Part, SceneMap, Step } from '../types';
 import type { ChunkSceneFn } from '../contracts';
+import { activeNotes, chosenOf, partsInUse } from '../guide/focus';
 
 const sentence = (s: string) => {
   const t = s.trim();
@@ -30,7 +31,8 @@ export const chunkScene: ChunkSceneFn = (scene: SceneMap): Chunk[] => {
     ref: 'device',
     text:
       `Overview of the job. Device: ${scene.device}. Goal: ${sentence(scene.goal)} ` +
-      `What we are doing: the job has ${scene.steps.length} step${scene.steps.length === 1 ? '' : 's'} in total.`,
+      `What we are doing: the job has ${scene.steps.length} step${scene.steps.length === 1 ? '' : 's'} in total.` +
+      itemsLine(scene),
   });
 
   const stepsUsing = (pred: (s: Step) => boolean) => scene.steps.filter(pred).map((s) => s.n);
@@ -48,7 +50,8 @@ export const chunkScene: ChunkSceneFn = (scene: SceneMap): Chunk[] => {
     chunks.push({ id: `step:${s.n}`, kind: 'step', ref: String(s.n), text: t });
   }
 
-  for (const p of scene.parts) {
+  // With several similar items, only the chosen one's parts (and shared ones): another item's are left out.
+  for (const p of partsInUse(scene)) {
     const heldBy = scene.fasteners
       .filter((f) => f.partId === p.id)
       .map((f) => `${f.count} x ${fastenerLabel(f)}`);
@@ -71,9 +74,18 @@ export const chunkScene: ChunkSceneFn = (scene: SceneMap): Chunk[] => {
   );
 
   // The cloud's teaching notes: likely questions answered ahead, so the device can answer them itself.
-  (scene.notes ?? []).forEach((n, i) =>
+  activeNotes(scene).forEach((n, i) =>
     chunks.push({ id: `note:${i}`, kind: 'note', ref: String(i), text: `Question: ${sentence(n.q)} Answer: ${sentence(n.a)}` }),
   );
 
   return chunks;
 };
+
+/** With several similar items in the photo: which ones, and which one the steps are for (from apratim-ui). */
+export function itemsLine(scene: SceneMap): string {
+  const c = chosenOf(scene);
+  if (!c || !scene.choices) return '';
+  const all = scene.choices.map((x) => `${x.label} (${x.tell})`).join('; ');
+  return ` The picture shows several similar items: ${all}. ` +
+    (scene.chosenByUser ? `The user is using the ${c.label}; these steps are for it.` : `The user has not said which one yet; these steps are for the ${c.label}.`);
+}
