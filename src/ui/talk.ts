@@ -96,9 +96,10 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   }
 
   // ---------- step pill + hero ----------
-  // After an answer, the photo shows what it is about (session.shown(): a look's highlights, or the part picked on
-  // this device). Off while a new question is being answered or the step changes, so the step card comes back.
-  let showFocus = false;
+  // The hero always shows the photo above the step card (from Apratim's apratim-ui branch). What is marked on it is
+  // decided by the session (session.shown(): a cloud look's highlights, a part picked on this device after an answer,
+  // or the current step's parts). "All parts" shows every box; tapping the photo opens it larger.
+  let showAll = false;
   // A photo Glance offered after the latest answer, until the user says "Not now" (from Apratim's apratim-ui branch).
   // The latest turn decides, so "done" (filed under the step just finished) still shows its offer on the new step.
   let hintSkipped = 0;
@@ -123,6 +124,71 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         <button class="primary" type="button" data-act="hint-photo">Take photo</button></div>`,
     };
   }
+  /** The photo, with what the conversation is about marked, and a caption saying what is marked and who picked it. */
+  function photoHtml(): { key: string; html: string } {
+    const sh = session.shown();
+    if (!sh) return { key: 'none', html: '' };
+    const marks = showAll ? sh.all : sh.marks;
+    const from = showAll ? 'step' : sh.from;
+    const names = marks.map((m) => m.label);
+    const what = showAll ? `All marked parts (${sh.all.length})`
+      : sh.from === 'cloud' ? (names.length ? `Cloud marked: ${names.join(', ')}` : '')
+        : sh.from === 'device' ? `Marked on this device: ${names.join(', ')}`
+          : names.length ? `${!st.scene ? 'Parts found' : st.scene.choices?.length && !st.scene.chosenByUser ? 'Which one' : 'This step'}: ${names.join(', ')}`
+            : sh.locating ? '' : 'Nothing from this step is marked on the photo';
+    const busy = sh.locating ? '<span class="shimmer">Marking parts</span>' : '';
+    const key = `${session.lastPhoto?.at}|${from}|${showAll}|${sh.locating}|${marks.map((m) => `${m.id ?? m.label}:${m.box.join(',')}`).join(';')}`;
+    // Cloud highlights are blue pencil; parts picked on this device, and the step's own parts, are marked in ink.
+    const cls = from === 'cloud' ? '' : ' local';
+    const toggle = sh.all.length > marks.length || showAll
+      ? `<button class="photo-toggle label" type="button" data-act="all-marks" aria-pressed="${showAll}">${showAll ? 'Back' : 'All parts'}</button>` : '';
+    const html = `<div class="hero-photo fadein">
+      <button class="shot-area hero-shot${cls}" type="button" data-act="zoom-photo" aria-label="Open the photo larger">${shotHtml(sh.frame, `Your photo${names.length ? `, with ${names.join(', ')} marked` : ''}`, marks)}</button>
+      <div class="photo-cap"><span class="label">${esc(what)}</span>${busy}${toggle}</div></div>`;
+    return { key, html };
+  }
+  /** The step card (with the quiet "done" check under it), or the card for a photo Glance asked for or offered. */
+  function stepHtml(n: number, offer: Turn | null): { key: string; html: string } {
+    if (offer) {
+      // Same card as a photo request, but Glance carries on: "Not now" (or just talking on) is fine.
+      return { key: `offer|${offer.at}|${offer.photoHint}`, html: `<div class="photo-ask glass fadein" role="group" aria-label="Photo request">
+        <span class="ic">${icon('camera', 26)}</span>
+        <div class="t"><small>A photo would help me check</small><b>${esc(offer.photoHint!)}</b></div>
+        <div class="row"><button class="secondary" type="button" data-act="hint-skip">Not now</button>
+        <button class="primary" type="button" data-act="hint-photo">${icon('camera', 18)}Take photo</button></div></div>` };
+    }
+    if (asking) {
+      // The cloud wants a photo: say exactly of what. Skipping (or moving to another step) is always allowed.
+      const what = st.photoOf ?? 'what you are asking about';
+      return { key: `ask|${what}`, html: `<div class="photo-ask glass fadein" role="group" aria-label="Photo request">
+        <span class="ic">${icon('camera', 26)}</span>
+        <div class="t"><small>Take a photo so I can check</small><b>${esc(what)}</b></div>
+        <div class="row"><button class="secondary" type="button" data-act="skip-photo">Skip</button>
+        <button class="primary" type="button" data-act="camera">${icon('camera', 18)}Take photo</button></div></div>` };
+    }
+    const s = stepOf(n);
+    if (!s) {
+      // The first look is still running: no plan yet.
+      return { key: 'pending', html: `<div class="hero-step fadein"><span class="kick label">First look</span><div class="t pending"><span class="shimmer">Planning the steps</span></div></div>` };
+    }
+    const kind = s.kind ?? 'action';
+    const hint = hintHtml();
+    return {
+      key: `${n}|${s.instruction}|${total()}|${hint.key}`,
+      html: `<div class="hero-step fadein"><span class="kick label">${icon(KIND_ICON[kind], 16)}<b>${KIND_WORD[kind]}</b> · Step ${String(n).padStart(2, '0')} of ${String(total()).padStart(2, '0')}</span><div class="t">${esc(s.instruction)}</div>${hint.html}</div>`,
+    };
+  }
+  /** Repaints one part of the hero only when its content changed (the photo doesn't flicker on every word). */
+  function slot(name: string, part: { key: string; html: string }) {
+    let box = hero.querySelector<HTMLElement>(`[data-slot=${name}]`);
+    if (!box) { box = document.createElement('div'); box.dataset.slot = name; hero.append(box); }
+    if (box.dataset.key === part.key) return;
+    box.dataset.key = part.key;
+    box.innerHTML = part.html;
+    box.classList.toggle('hidden', !part.html);
+    const layer = box.querySelector<HTMLElement>('[data-el=marks]');
+    if (layer) declutter(layer, { preferBelow: true });
+  }
   function paintStep() {
     const n = st.currentStep;
     reached = Math.max(reached, n);
@@ -136,61 +202,19 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     camBtn.classList.toggle('pulse', wants);
     camBtn.querySelectorAll('.halo').forEach((h) => h.classList.toggle('hidden', !wants));
     camBtn.setAttribute('aria-label', wants ? 'Take the photo Glance asked for' : 'Open the camera');
-    if (offer) {
-      // Same card as a photo request, but Glance carries on: "Not now" (or just talking on) is fine.
-      const key = `offer|${offer.at}|${offer.photoHint}`;
-      if (hero.dataset.key === key) return;
-      hero.dataset.key = key;
-      hero.innerHTML = `<div class="photo-ask glass fadein" role="group" aria-label="Photo request">
-        <span class="ic">${icon('camera', 26)}</span>
-        <div class="t"><small>A photo would help me check</small><b>${esc(offer.photoHint!)}</b></div>
-        <div class="row"><button class="secondary" type="button" data-act="hint-skip">Not now</button>
-        <button class="primary" type="button" data-act="hint-photo">${icon('camera', 18)}Take photo</button></div></div>`;
-      return;
-    }
-    if (asking) {
-      // The cloud wants a photo: say exactly of what. Skipping (or moving to another step) is always allowed.
-      const what = st.photoOf ?? 'what you are asking about';
-      const key = `ask|${what}`;
-      if (hero.dataset.key === key) return;
-      hero.dataset.key = key;
-      hero.innerHTML = `<div class="photo-ask glass fadein" role="group" aria-label="Photo request">
-        <span class="ic">${icon('camera', 26)}</span>
-        <div class="t"><small>Take a photo so I can check</small><b>${esc(what)}</b></div>
-        <div class="row"><button class="secondary" type="button" data-act="skip-photo">Skip</button>
-        <button class="primary" type="button" data-act="camera">${icon('camera', 18)}Take photo</button></div></div>`;
-      return;
-    }
-    const shot = showFocus ? session.shown() : null;
-    if (shot && shot.from !== 'step') {
-      // The answer is about a part: show the photo whole with it boxed. Cloud highlights are blue pencil; a part
-      // picked on this device (no cloud call) is marked in ink.
-      const marks = shot.marks;
-      const local = shot.from === 'device';
-      const marking = !local && !marks.length && shot.locating;
-      const key = `marks|${session.lastPhoto?.at}|${local}|${marking}|${marks.map((m) => m.box.join(',')).join(';')}`;
-      if (hero.dataset.key === key) return;
-      hero.dataset.key = key;
-      const alt = marking ? 'The photo the cloud looked at, parts being marked'
-        : `${local ? 'Your photo' : 'The photo the cloud looked at'}, with ${marks.map((m) => m.label).join(', ')} highlighted`;
-      const chip = marking ? `<span class="finding"><span class="spinfast">${icon('think', 16, 2.2)}</span><span class="shimmer">Marking parts</span></span>` : '';
-      hero.innerHTML = `<div class="shot-area hero-shot${local ? ' local' : ''} fadein">${shotHtml(shot.frame, alt, marks, chip)}</div>`;
-      const layer = hero.querySelector<HTMLElement>('[data-el=marks]');
-      if (layer) declutter(layer, { preferBelow: true });
-      return;
-    }
-    const s = stepOf(n);
-    const kind = s?.kind ?? 'action';
-    const hint = hintHtml();
-    const key = `${n}|${s?.instruction}|${hint.key}`;
-    if (hero.dataset.key === key) return;
-    hero.dataset.key = key;
-    if (!s) {
-      // The first look is still running: no plan yet.
-      hero.innerHTML = `<div class="hero-step fadein"><span class="kick label">First look</span><div class="t pending"><span class="shimmer">Planning the steps</span></div></div>`;
-      return;
-    }
-    hero.innerHTML = `<div class="hero-step fadein"><span class="kick label">${icon(KIND_ICON[kind], 16)}<b>${KIND_WORD[kind]}</b> · Step ${String(n).padStart(2, '0')} of ${String(total()).padStart(2, '0')}</span><div class="t">${esc(s?.instruction ?? '')}</div>${hint.html}</div>`;
+    slot('photo', photoHtml());
+    slot('step', stepHtml(n, offer));
+  }
+  /** The photo, larger, with the same marks. */
+  function openPhoto() {
+    const sh = session.shown();
+    if (!sh) return;
+    const marks = showAll ? sh.all : sh.marks;
+    const o = openOverlay(`<section class="photo-full fadein" aria-label="Photo"><div class="head"><span class="label">Your photo</span>
+      <button class="gbtn" type="button" data-act="close-overlay" aria-label="Close the photo">${icon('close', 20)}</button></div>
+      <div class="shot-area hero-shot${sh.from === 'cloud' && !showAll ? '' : ' local'}">${shotHtml(sh.frame, 'Your photo, larger', marks)}</div></section>`);
+    const layer = o.querySelector<HTMLElement>('[data-el=marks]');
+    if (layer) requestAnimationFrame(() => declutter(layer, { preferBelow: true }));
   }
 
   // ---------- transcript for the current step ----------
@@ -378,7 +402,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     if (!q) return;
     ctx.speaker.cancel();
     if (asking) cancelPhoto();
-    showFocus = false;
+    showAll = false; // a new answer: show what it is about
     interim = q;
     paintTranscript();
     interim = '';
@@ -387,7 +411,6 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     if (turn && turn.source === 'rules' && !turn.look) {
       ctx.meter.addLocal({ kind: 'rules', inTok: Math.ceil(q.length / 4), outTok: Math.ceil(turn.said.length / 4), ms: turn.ms });
     }
-    showFocus = true;
     paintAll();
   }
 
@@ -429,9 +452,8 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         r(ctx.frames.take()!);
       } else {
         // The user chose to show the cloud something (or took the photo Glance offered).
-        showFocus = false;
+        showAll = false;
         await session.lookNow(hint);
-        showFocus = true;
         paintAll();
       }
     } catch {
@@ -574,6 +596,8 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         break;
       }
       case 'skip-photo': cancelPhoto(); break;
+      case 'zoom-photo': openPhoto(); break;
+      case 'all-marks': showAll = !showAll; paintStep(); break;
       case 'hint-skip': hintSkipped = hintTurn()?.at ?? 0; paintStep(); break;
       case 'hint-photo': {
         const t = hintTurn();
@@ -641,7 +665,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     hintSkipped = hintTurn()?.at ?? hintSkipped;
     // Stop talking about the old step right away, so the new one isn't queued behind it.
     ctx.speaker.cancel();
-    showFocus = false;
+    showAll = false;
     ctx.bus.aiWho = 'device';
     reached = Math.max(reached, n);
     const p = session.goTo(n);

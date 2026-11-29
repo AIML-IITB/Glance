@@ -326,7 +326,10 @@ svg { display: block; }
 .cloud-banner button { order: 2; width: 32px; height: 32px; border: 0; border-radius: var(--r1); background: transparent; color: var(--pencil); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .cloud-banner button:hover { background: rgba(45,82,196,.12); }
 
-.hero { min-height: 200px; padding: var(--s6) var(--s5) 0; display: flex; align-items: stretch; }
+.hero { min-height: 200px; padding: var(--s6) var(--s5) 0; display: flex; flex-direction: column; align-items: stretch; gap: var(--s4); }
+/* The hero's parts (photo, step): each repaints on its own, so the photo doesn't flicker while Glance speaks. */
+.hero > [data-slot] { display: flex; flex-direction: column; }
+.hero > [data-slot].hidden { display: none; }
 .hero-step { display: flex; flex-direction: column; gap: var(--s3); width: 100%; justify-content: center; }
 .kick { display: inline-flex; align-items: center; gap: 8px; }
 .kick .glyph { color: var(--ink); }
@@ -335,7 +338,17 @@ svg { display: block; }
 /* Glance is reading this step aloud: the rule takes the speaker's colour (the transcript doesn't repeat it). */
 .hero-step.reading .t { border-left-color: var(--tint); }
 .hero-step .t.pending { border-left-color: var(--rule); }
-.hero-shot { height: 260px; }
+/* The photo always shows above the step (from apratim-ui): tap it to open it larger. */
+.hero-photo { display: flex; flex-direction: column; gap: var(--s2); }
+.hero-shot { height: 200px; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.photo-cap { display: flex; align-items: center; gap: var(--s3); min-height: 20px; }
+.photo-cap .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo-cap .shimmer { font: 500 var(--fs-label)/1 var(--mono); letter-spacing: var(--track-label); text-transform: uppercase; }
+.photo-toggle { flex: none; width: auto; border: 1px solid var(--rule-2); background: transparent; border-radius: var(--r1); padding: 5px 8px; cursor: pointer; color: var(--text); }
+.photo-toggle[aria-pressed=true] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.photo-full { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; gap: var(--s3); padding: var(--s4); background: var(--bg); }
+.photo-full .head { display: flex; align-items: center; justify-content: space-between; }
+.photo-full .hero-shot { flex: 1 1 auto; height: auto; min-height: 0; cursor: default; }
 .hero-shot .mark-label { top: auto; bottom: 0; transform: translateY(calc(100% + 3px)); }
 /* A part picked on this device after an on-device answer (no cloud call): marked in ink, not blue pencil. */
 .hero-shot.local .mark { color: var(--paper-veil); }
@@ -434,9 +447,12 @@ svg { display: block; }
     grid-template-areas: "top top" "banner banner" "hero convo" "hero status" "hero type" "dock dock"; }
   .talk-top { grid-area: top; padding: var(--s5) var(--s6) var(--s3); border-bottom: 1px solid var(--line); }
   .cloud-banner { grid-area: banner; margin: var(--s3) var(--s6) 0; }
-  .hero { grid-area: hero; min-height: 0; padding: var(--s8) 48px; border-right: 1px solid var(--line); align-items: center; }
-  .hero-step .t { font-size: 40px; }
-  .hero-shot { height: auto; align-self: stretch; }
+  .hero { grid-area: hero; min-height: 0; padding: var(--s6) 48px; border-right: 1px solid var(--line); align-items: stretch; justify-content: flex-start; overflow-y: auto; }
+  /* The photo takes the room left above the step card. */
+  .hero > [data-slot=photo] { flex: 1 1 auto; min-height: 240px; }
+  .hero-photo { flex: 1 1 auto; min-height: 0; }
+  .hero-shot { flex: 1 1 auto; height: auto; min-height: 0; }
+  .hero-step .t { font-size: 30px; }
   .divider { display: none; }
   .transcript { grid-area: convo; padding: 0 var(--s8); }
   .voice-status { grid-area: status; }
