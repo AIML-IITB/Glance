@@ -519,8 +519,12 @@ export function createSession(deps: SessionDeps): GlanceSession {
     if (look && !done && decision.reason === 'location') {
       // "Where is / which / what do I pull" about a part already boxed: shown on the photo, no cloud call (from
       // apratim-ui). The part the question names decides; the reply's part only if the question names none.
+      // If it names a part of the plan, only that part's own box will do: "where is the battery connector?" with only
+      // the battery boxed goes to the cloud, instead of marking the whole battery (found in a live run).
       const fromQuestion = known.length ? pickMarks({ scene, marks: known, heard: q, said: '', previous }) : [];
-      const shownHere = fromQuestion.length ? fromQuestion : namedPart(scene, q) ? [] : local;
+      const asked = namedPart(scene, q);
+      const isAsked = (m: Focus) => !!asked && (m.id === asked.id || m.label.toLowerCase() === asked.name.toLowerCase());
+      const shownHere = asked ? fromQuestion.filter(isAsked) : fromQuestion.length ? fromQuestion : local;
       if (shownHere.length) {
         look = false;
         turn.localMarks = shownHere;

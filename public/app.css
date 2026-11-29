@@ -340,9 +340,9 @@ svg { display: block; }
 .hero-step .t.pending { border-left-color: var(--rule); }
 /* The photo always shows above the step (from apratim-ui): tap it to open it larger. */
 .hero-photo { display: flex; flex-direction: column; gap: var(--s2); }
-.hero-shot { height: 200px; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.hero-shot { height: 160px; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
 .photo-cap { display: flex; align-items: center; gap: var(--s3); min-height: 20px; }
-.photo-cap .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo-cap > span.label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .photo-cap .shimmer { font: 500 var(--fs-label)/1 var(--mono); letter-spacing: var(--track-label); text-transform: uppercase; }
 .photo-toggle { flex: none; width: auto; border: 1px solid var(--rule-2); background: transparent; border-radius: var(--r1); padding: 5px 8px; cursor: pointer; color: var(--text); }
 .photo-toggle[aria-pressed=true] { background: var(--ink); color: var(--paper); border-color: var(--ink); }

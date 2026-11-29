@@ -197,6 +197,18 @@ describe('session: boxes named after the plan', () => {
     await session.ask('where is the horn?');
     expect(deps.lookAgain).toHaveBeenCalledOnce();
   });
+  it('"where is" about a plan part that is not boxed asks the cloud, even when a part with a shorter name is', async () => {
+    // From a live run: "where is the battery connector?" with only the battery boxed marked the whole battery.
+    const s2 = structuredClone(sc);
+    s2.parts.push({ id: 'p7', name: 'CO2 horn handle', where: 'on the horn', purpose: 'to hold it', of: 'c2' });
+    const { session, deps } = setupLocate(s2, [{ action: 'answer', say: 'On the horn.', kind: 'location' }]);
+    await session.start('g');
+    await session.whenBoxed();
+    expect(session.lastPhoto!.marks.map((x) => x.id)).toContain('p3'); // the horn is boxed, its handle is not
+    const t = await session.ask('where is the horn handle?');
+    expect(deps.lookAgain).toHaveBeenCalledOnce();
+    expect(t?.localMarks).toBeUndefined();
+  });
   it('a part that is not on the photo gets a photo offer, not a cloud call', async () => {
     const s2 = structuredClone(sc);
     s2.parts.push({ id: 'p6', name: 'Pressure gauge', where: 'top', purpose: 'shows pressure', of: 'c2' });
