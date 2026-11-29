@@ -113,4 +113,33 @@ describe('session: highlight picked on the device', () => {
     await session.ask('how long does it last?');
     expect(session.shown()!.from).toBe('step');
   });
+  it('a "done" reply never covers the next step with the photo, even when its wording names a part', async () => {
+    // From a live run: "Okay, step 2 done." showed the photo with the battery marked instead of step 3.
+    const { frame, session } = setup(sc, [{ action: 'step_done', say: 'Good, the CO2 safety pin is out.' }]);
+    session.seedMarks(frame, boxes);
+    await session.start(sc.goal);
+    const t = await session.ask('I pulled it out, that step is finished');
+    expect(session.state.currentStep).toBe(2);
+    expect(t!.localMarks).toBeUndefined();
+    expect(session.shown()!.from).toBe('step');
+  });
+  it("a look's highlight is remembered, so a follow-up about \"it\" marks that part", async () => {
+    // From a live run: "where is the battery connector?" then "how do I disconnect it?" marked the whole battery.
+    const seeds = boxes.filter((b) => b.id !== 'p3'); // the horn was not boxed on the loading screen
+    const { deps, frame, session } = setup(sc, [
+      { action: 'need_look', say: 'Let me check.', look_for: 'the horn' },
+      { action: 'answer', say: 'Hold the horn by its handle.' },
+    ]);
+    session.seedMarks(frame, seeds);
+    await session.start(sc.goal);
+    (deps.lookAgain as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      answer: 'It is the black cone, highlighted.', addParts: [], updateParts: [], addFasteners: [], steps: [], unsure: [],
+      highlights: [{ label: 'CO2 horn', box: [1, 1, 5, 5] }],
+    });
+    await session.ask('where is the horn?');
+    expect(session.lastPhoto!.marks.map((x) => x.label)).toContain('CO2 horn');
+    const t = await session.ask('how do I hold it?');
+    expect(t!.localMarks!.map((x) => x.label)).toEqual(['CO2 horn']);
+    expect(session.shown()).toMatchObject({ from: 'device', marks: [{ label: 'CO2 horn' }] });
+  });
 });

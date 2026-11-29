@@ -86,8 +86,11 @@ export interface GlanceSession {
   /** Continues a saved session: no photo is taken; the saved notes are re-indexed on the device. */
   restore(saved: RestoredSession): Promise<void>;
   ask(text: string): Promise<Turn | null>;
-  /** The user's photo. With an offer's lookFor/question, the photo answers that offer. */
-  lookNow(opts?: { lookFor?: string; question?: string }): Promise<Turn | null>;
+  /**
+   * The user's photo. With an offer's lookFor/question, the photo answers that offer; `exact` sends lookFor as it is
+   * (a "done" check names its own step, so "and whether the current step is done" is not added).
+   */
+  lookNow(opts?: { lookFor?: string; question?: string; exact?: boolean }): Promise<Turn | null>;
   nextStep(): Promise<void>;
   prevStep(): Promise<void>;
   /** Jump to a step (clamped to the scene's steps) and read it out. */
@@ -139,6 +142,12 @@ export function createSession(deps: SessionDeps): GlanceSession {
     return Math.max(1, Math.min(total || 1, n));
   };
 
+  /** What a photo after "done" checks: the step just finished (by then Glance has moved on to the next one). */
+  const doneCheck = (n: number): { lookFor: string; question: string } => {
+    const s = stepOf(state.scene, n);
+    return { lookFor: `whether step ${n} is done${s ? ` (${s.instruction.replace(/[.\s]+$/, '')})` : ''}`, question: `Is step ${n} done?` };
+  };
+
   async function reindex() {
     if (!state.scene) return;
     await deps.retriever.index(deps.chunkScene(state.scene));
@@ -167,8 +176,20 @@ export function createSession(deps: SessionDeps): GlanceSession {
    * on-device answer). While it runs, `turn.highlights` is empty, so a wrongly named box never flashes up; if the call
    * fails, the look's own boxes are put back.
    */
+  /**
+   * A look's highlights join the photo's boxes, so a follow-up ("how do I disconnect it?") can mark the part the
+   * cloud pointed at. One naming a known part takes that box's place (and its id). From Apratim's apratim-ui branch.
+   */
+  function rememberHighlights(photo: LastPhoto, highlights: Focus[]) {
+    if (!highlights.length) return;
+    photo.marks = addMarks({ frame: photo.frame, marks: photo.marks }, photo.frame, highlights.map((h) => ({ ...h }))).marks;
+  }
+
   function boxTurn(turn: Turn, photo: LastPhoto, highlights: Focus[]) {
-    if (!deps.locate || !state.scene) return;
+    if (!deps.locate || !state.scene) {
+      rememberHighlights(photo, highlights);
+      return;
+    }
     const scene = state.scene;
     const near = scene.steps.filter((x) => x.n === state.currentStep || x.n === state.currentStep + 1);
     const nearItems = [
@@ -182,7 +203,10 @@ export function createSession(deps: SessionDeps): GlanceSession {
       if (named.has(p.name.toLowerCase())) continue;
       items.push({ id: p.id, name: p.name, where: p.where });
     }
-    if (!items.length) return;
+    if (!items.length) {
+      rememberHighlights(photo, highlights);
+      return;
+    }
     const wanted = items.slice(0, 20);
     turn.highlights = highlights.length ? [] : undefined;
     photo.locating = true;
@@ -195,9 +219,11 @@ export function createSession(deps: SessionDeps): GlanceSession {
         const names = new Set(named.map((m) => m.label.toLowerCase()));
         const kept = photo.marks.filter((m) => m.id || !names.has(m.label.toLowerCase()));
         photo.marks = addMarks({ frame: photo.frame, marks: kept }, photo.frame, named).marks;
+        rememberHighlights(photo, fresh);
       })
       .catch(() => {
         turn.highlights = highlights.length ? highlights : undefined;
+        rememberHighlights(photo, highlights);
       })
       .finally(() => {
         photo.locating = false;
@@ -372,13 +398,19 @@ export function createSession(deps: SessionDeps): GlanceSession {
     if (reply.action === 'step_done') {
       // Done is taken at the user's word (no cloud call); a photo to check it is offered, not required.
       look = false;
-      turn.photoHint = 'what you just finished';
+      turn.photoHint = DONE_HINT;
+      turn.photoAsk = doneCheck(state.currentStep);
+      // The next step is read from the plan, not Nano's wording: Nano tended to repeat its last line instead.
+      const n = clampStep(state.currentStep + 1);
+      turn.said = doneLine(state.currentStep, () => (n === state.currentStep ? '' : `Step ${n}. ${sentence(stepOf(scene, n)?.instruction ?? '')}`.trim()));
     }
-    if (!look && reply.photo_hint) turn.photoHint = reply.photo_hint;
+    // Nano's own photo suggestion, except on "done" (the next step's card must stay in view; "done" has its own check).
+    if (!look && reply.photo_hint && reply.action !== 'step_done') turn.photoHint = reply.photo_hint;
     // No look: highlight from the boxes already on the photo (the part the question names, else the part the reply
-    // names, else the previous highlight for "it"). No cloud call.
+    // names, else the previous highlight for "it"). No cloud call. Not for "done": Nano's wording may name a part of
+    // the finished step, and the photo would cover the next step's card.
     const known = lastPhoto?.marks ?? [];
-    if (!look && known.length) {
+    if (!look && known.length && reply.action !== 'step_done') {
       const local = pickMarks({ scene, marks: known, heard: q, said: reply.say, previous: previousMarks() });
       if (local.length) turn.localMarks = local;
     }
@@ -386,9 +418,13 @@ export function createSession(deps: SessionDeps): GlanceSession {
     if (look && decision.reason === 'location') turn.said = '';
     state.turns.push(turn);
     notify();
-    if (turn.said) await say(reply.say);
+    if (turn.said) await say(turn.said);
 
-    if (reply.action === 'step_done') state.currentStep = clampStep(state.currentStep + 1);
+    if (reply.action === 'step_done') {
+      state.currentStep = clampStep(state.currentStep + 1);
+      // Filed under the new step, like the "done" command, so the reply shows with the step it reads out.
+      turn.step = state.currentStep;
+    }
     if (look) {
       const r = await doLook(decision.reason ?? 'model_asked', reply.look_for ?? q, q);
       turn.look = r.look;
@@ -424,7 +460,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
     return turn;
   }
 
-  async function runLookNow(opts: { lookFor?: string; question?: string } = {}): Promise<Turn | null> {
+  async function runLookNow(opts: { lookFor?: string; question?: string; exact?: boolean } = {}): Promise<Turn | null> {
     if (!state.scene) return null;
     const t0 = Date.now();
     // An offered photo goes with the offer's question. Otherwise the photo goes with the user's last question if they
@@ -434,7 +470,7 @@ export function createSession(deps: SessionDeps): GlanceSession {
     const recentQ = last && last.source !== 'rules' && Date.now() - last.at < 3 * 60_000 ? last.heard : '';
     const q = opts.question || recentQ || 'Look at what is in front of the camera now.';
     const lookFor = opts.lookFor
-      ? `${opts.lookFor} (and whether the current step is done)`
+      ? (opts.exact ? opts.lookFor : `${opts.lookFor} (and whether the current step is done)`)
       : recentQ
         ? `${recentQ} (also check what the user is showing now and whether the current step is done)`
         : 'what the user is doing now and whether the current step is done';
@@ -467,8 +503,11 @@ export function createSession(deps: SessionDeps): GlanceSession {
       const s = stepOf(state.scene, n);
       return s ? `Step ${n}. ${s.instruction}` : `Step ${n}.`;
     };
+    let photoAsk: Turn['photoAsk'];
     switch (cmd) {
       case 'next': said = move(1); break;
+      // Done at the user's word (no model, no cloud call); a photo to check it is offered, not required.
+      case 'done': photoAsk = doneCheck(state.currentStep); said = doneLine(state.currentStep, () => move(1)); break;
       case 'back': said = move(-1); break;
       case 'repeat': said = lastSaid || 'I have not said anything yet.'; break;
       case 'where': {
@@ -482,7 +521,11 @@ export function createSession(deps: SessionDeps): GlanceSession {
       case 'help': said = HELP_TEXT; break;
     }
     // Filed under the step the user is on after the command, so "next" shows with the new step.
-    const turn: Turn = { at: t0, heard, said, action: 'answer', source: 'rules', chunkIds: [], ms: Date.now() - t0, step: state.currentStep, kind: 'action' };
+    const turn: Turn = { at: t0, heard, said, action: cmd === 'done' ? 'step_done' : 'answer', source: 'rules', chunkIds: [], ms: Date.now() - t0, step: state.currentStep, kind: 'action' };
+    if (photoAsk) {
+      turn.photoHint = DONE_HINT;
+      turn.photoAsk = photoAsk;
+    }
     state.turns.push(turn);
     notify();
     if (speak) await say(said);
@@ -544,6 +587,19 @@ export function introLine(scene: SceneMap, first: Step | null): string {
   const hazard = scene.hazards[0] ? `Be careful: ${sentence(scene.hazards[0].charAt(0).toLowerCase() + scene.hazards[0].slice(1))}` : '';
   const next = first ? `Step one. ${sentence(first.instruction)}` : 'Tell me what you would like to do first.';
   return [opening, hazard, next].filter(Boolean).join(' ');
+}
+
+/** The photo offered after "done": a quiet check, shown under the step rather than in place of it. */
+export const DONE_HINT = 'what you just finished';
+
+/**
+ * The reply to "done": a short confirmation (what the conversation shows), then the next step read out (the step card
+ * shows that part). `next` moves on and returns the step reading; empty or a "last step" line means there is no next.
+ */
+function doneLine(finished: number, next: () => string): string {
+  const reading = next();
+  const ok = `Okay, step ${finished} done.`;
+  return /^Step \d+\./.test(reading) ? `${ok} ${reading}` : `${ok} That was the last step.`;
 }
 
 /** What Glance says when a photo would help: an offer, never a demand. */

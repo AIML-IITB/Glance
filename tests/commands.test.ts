@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { normalizeUtterance, parseCommand } from '../src/guide/commands';
+import { splitStepReading } from '../src/ui/step-text';
 import { createSession, type SessionDeps } from '../src/guide/session';
 import { shouldLook } from '../src/guide/shouldLook';
 import type { SceneMap } from '../src/types';
@@ -16,6 +17,7 @@ describe('parseCommand', () => {
     ['slow down', 'slower'], ['speak faster please', 'faster'],
     ['stop', 'stop'], ['Be quiet!', 'stop'],
     ['help', 'help'], ['what can I say', 'help'],
+    ['done', 'done'], ['Done done.', 'done'], ["I'm done", 'done'], ['okay, finished', 'done'], ['all done', 'done'],
   ];
   it.each(cases)('%s -> %s', (text, cmd) => expect(parseCommand(text)).toBe(cmd));
 
@@ -23,7 +25,7 @@ describe('parseCommand', () => {
     for (const q of [
       "what's next after the fan", 'which screw do I remove next', 'can I go back to using the old SSD',
       'repeat the warning about the battery', 'where is the SIM tray', 'stop the fan from spinning how',
-      'is this the right connector', '',
+      'is this the right connector', 'is it done', 'how do I know when it is done', '',
     ]) expect(parseCommand(q)).toBeNull();
   });
 
@@ -67,6 +69,23 @@ describe('session voice commands', () => {
     await session.ask('back');
     expect(said.at(-1)).toBe("You're on the first step.");
     expect(deps.guide).not.toHaveBeenCalled();
+  });
+
+  it('"done" moves on with no model, reads the next step from the plan and offers a photo', async () => {
+    const { deps, said, session } = setup();
+    await session.start(S.goal);
+    const t = await session.ask('done done');
+    expect(session.state.currentStep).toBe(2);
+    expect(said.at(-1)).toBe(`Okay, step 1 done. Step 2. ${S.steps[1].instruction}`);
+    // The conversation shows the confirmation; the step card shows the step being read.
+    expect(splitStepReading(t!.said, S.steps[1].instruction).rest).toBe('Okay, step 1 done.');
+    expect(t).toMatchObject({ source: 'rules', action: 'step_done', photoHint: 'what you just finished' });
+    // The check photo is about the step just finished, not the one Glance moved on to.
+    expect(t!.photoAsk).toEqual({ lookFor: `whether step 1 is done (${S.steps[0].instruction.replace(/[.\s]+$/, '')})`, question: 'Is step 1 done?' });
+    await session.ask("I'm done");
+    expect(session.state.currentStep).toBe(3);
+    expect(deps.guide).not.toHaveBeenCalled();
+    expect(deps.lookAgain).not.toHaveBeenCalled();
   });
 
   it('next at the last step says so', async () => {

@@ -211,6 +211,8 @@ export interface Turn {
   localMarks?: Focus[];
   /** A photo Glance offered after this turn (what to photograph). The user may take it or carry on. */
   photoHint?: string;
+  /** What the offered photo is checked for, when more specific than photoHint ("done": is the finished step done). */
+  photoAsk?: { lookFor: string; question: string };
 }
 
 export interface Session {

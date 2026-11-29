@@ -423,8 +423,8 @@ svg { display: block; }
 /* A photo Glance offers (never waits for): under the step, with Not now / Take photo. */
 .photo-hint { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; margin-top: var(--s4); padding: var(--s3) 0; border-top: 1px solid var(--line); }
 .photo-hint .ic { color: var(--cloud); display: inline-flex; }
-.photo-hint .t { flex: 1 1 12rem; color: var(--text-2); font-size: var(--fs-small); }
-.photo-hint .t b { color: var(--text); font-weight: 600; }
+.photo-hint .msg { flex: 1 1 12rem; color: var(--text-2); font-size: var(--fs-small); }
+.photo-hint .msg b { color: var(--text); font-weight: 600; }
 .photo-hint .primary, .photo-hint .secondary { width: auto; height: 38px; font-size: var(--fs-small); padding: 0 var(--s4); }
 .photo-hint .primary { background: var(--cloud); }
 

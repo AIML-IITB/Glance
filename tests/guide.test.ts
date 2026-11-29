@@ -4,7 +4,7 @@ import scene from './fixtures/scene.json';
 import { buildGuidePrompt } from '../src/guide/prompt';
 import { guide, parseGuideReply } from '../src/guide/guide';
 import { shouldLook } from '../src/guide/shouldLook';
-import { createSession, type SessionDeps } from '../src/guide/session';
+import { createSession, DONE_HINT, type SessionDeps } from '../src/guide/session';
 import { GUIDE_SCHEMA } from '../src/guide/schema';
 import { pickEnglishVoice } from '../src/voice/speaker';
 import { createListener } from '../src/voice/listener';
@@ -212,6 +212,36 @@ describe('session', () => {
     expect(t?.look).toBeUndefined();
     expect(deps.lookAgain).not.toHaveBeenCalled();
     expect(t?.photoHint).toBeTruthy();
+  });
+
+  it('step_done reads the next step from the plan, not Nano\'s (possibly repeated) line', async () => {
+    // From a live run: Nano answered "done" with its previous reply, word for word, step after step.
+    const stale = 'Great, you have located the battery. Now, open the red plastic cover.';
+    const { said, session } = setup({ replies: [{ action: 'step_done', say: stale }, { action: 'step_done', say: stale }] });
+    await session.start(S.goal);
+    const t1 = await session.ask('no corrosion or loose clamp');
+    expect(said.at(-1)).toContain(`Step 2. ${S.steps[1].instruction}`);
+    expect(said.at(-1)).not.toContain('red plastic cover');
+    expect(t1?.step).toBe(2); // shown with the step it reads out
+    await session.ask('terminals are tight');
+    expect(said.at(-1)).toContain(`Step 3. ${S.steps[2].instruction}`);
+  });
+
+  it('step_done keeps its own quiet check: Nano\'s photo hint is ignored, and the check is about the finished step', async () => {
+    const { session } = setup({ replies: [{ action: 'step_done', say: 'Good.', photo_hint: 'the battery' }] });
+    await session.start(S.goal);
+    const t = await session.ask('that step is finished');
+    expect(t?.photoHint).toBe(DONE_HINT);
+    expect(t?.photoAsk?.question).toBe('Is step 1 done?');
+  });
+
+  it('a done check photo is sent as it is, without "whether the current step is done"', async () => {
+    const { deps, session } = setup();
+    await session.start(S.goal);
+    await session.lookNow({ lookFor: 'whether step 1 is done (open the case)', question: 'Is step 1 done?', exact: true });
+    const ctx = (deps.lookAgain as ReturnType<typeof vi.fn>).mock.calls.at(-1)![2];
+    expect(ctx.lookFor).toBe('whether step 1 is done (open the case)');
+    expect(ctx.question).toBe('Is step 1 done?');
   });
 
   it('an off-topic question with a low score makes no cloud call', async () => {

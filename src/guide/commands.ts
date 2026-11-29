@@ -1,10 +1,12 @@
 // Voice commands handled by plain rules: instant, no model, works offline.
 // Only short, whole-utterance commands match, so real questions ("what's next after the fan?") still go to the guide.
 
-export type Command = 'next' | 'back' | 'repeat' | 'where' | 'slower' | 'faster' | 'stop' | 'help';
+export type Command = 'next' | 'done' | 'back' | 'repeat' | 'where' | 'slower' | 'faster' | 'stop' | 'help';
 
 const PATTERNS: [Command, RegExp][] = [
   ['next', /^(next|next step|next one|go on|carry on|continue|move on|go to the next step|skip this step|done next)$/],
+  // "Done" moves on like "next", read from the plan: Nano tended to repeat its last line instead of the next step.
+  ['done', /^(done|done done|all done|step done|i'?m done|i am done|i'?m finished|i am finished|finished|i'?ve finished|i have finished|i'?ve done it|i have done it|i did it|did it|that'?s done|that is done|it'?s done|it is done|completed|complete)$/],
   ['back', /^(back|go back|previous|previous step|last step|step back|go to the previous step|one step back)$/],
   ['repeat', /^(repeat|repeat that|repeat please|say that again|say it again|again|come again|what did you say|pardon|sorry what|one more time)$/],
   ['where', /^(where am i|what step am i on|which step am i on|which step|what step is this|what is the current step|current step|what step|how far am i|how many steps left)$/],
@@ -32,4 +34,4 @@ export function parseCommand(text: string): Command | null {
 }
 
 export const HELP_TEXT =
-  'You can say next, back, repeat, where am I, slower, faster, or stop. Or ask me anything about this job.';
+  'You can say done, next, back, repeat, where am I, slower, faster, or stop. Or ask me anything about this job.';

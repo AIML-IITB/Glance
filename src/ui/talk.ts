@@ -1,7 +1,7 @@
 // Talking: the phone is set down; Glance talks the user through the steps.
 // Voice back-and-forth by default; text via the pull tab; the camera only when needed.
 import { PHOTO_SKIPPED } from '../contracts';
-import type { GlanceSession } from '../guide/session';
+import { DONE_HINT, type GlanceSession } from '../guide/session';
 import type { Focus, Frame, Step, StepKind, Turn } from '../types';
 import { openCamera } from './camera-view';
 import { SPEEDS, TINT, type Ctx, type Phase, type Who } from './ctx';
@@ -106,13 +106,19 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     const t = [...st.turns].reverse().find((x) => x.look?.reason !== 'start');
     return t?.photoHint && t.at !== hintSkipped ? t : null;
   }
+  /** A real offer (the cloud or Nano needs to see something): the full photo card, as before, but never waited on. */
+  function offerTurn(): Turn | null {
+    const t = hintTurn();
+    return t && t.photoHint !== DONE_HINT ? t : null;
+  }
+  /** The quiet check after "done", under the step card (a full card would hide the next step after every "done"). */
   function hintHtml(): { key: string; html: string } {
     const t = hintTurn();
-    if (!t) return { key: '', html: '' };
+    if (!t || t.photoHint !== DONE_HINT) return { key: '', html: '' };
     return {
       key: `${t.at}|${t.photoHint}`,
       html: `<div class="photo-hint fadein" role="group" aria-label="A photo would help">
-        <span class="ic">${icon('camera', 18)}</span><span class="t">A photo would help: <b>${esc(t.photoHint!)}</b></span>
+        <span class="ic">${icon('camera', 18)}</span><span class="msg">A photo would help: <b>${esc(t.photoHint!)}</b></span>
         <button class="secondary" type="button" data-act="hint-skip">Not now</button>
         <button class="primary" type="button" data-act="hint-photo">Take photo</button></div>`,
     };
@@ -123,6 +129,25 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     $v('[data-el=stepn]').innerHTML = total() ? `${String(n).padStart(2, '0')}<small>/${String(total()).padStart(2, '0')}</small>` : '';
     $v('[data-el=segs]').innerHTML = Array.from({ length: total() }, (_, k) => `<span class="${k + 1 < n ? 'done' : k + 1 === n ? 'now' : ''}"></span>`).join('');
     backBtn.disabled = n <= 1;
+    const offer = asking ? null : offerTurn();
+    // The camera button pulses while Glance wants a photo (asked for, or offered).
+    const wants = asking || !!offer;
+    camBtn.classList.toggle('asking', wants);
+    camBtn.classList.toggle('pulse', wants);
+    camBtn.querySelectorAll('.halo').forEach((h) => h.classList.toggle('hidden', !wants));
+    camBtn.setAttribute('aria-label', wants ? 'Take the photo Glance asked for' : 'Open the camera');
+    if (offer) {
+      // Same card as a photo request, but Glance carries on: "Not now" (or just talking on) is fine.
+      const key = `offer|${offer.at}|${offer.photoHint}`;
+      if (hero.dataset.key === key) return;
+      hero.dataset.key = key;
+      hero.innerHTML = `<div class="photo-ask glass fadein" role="group" aria-label="Photo request">
+        <span class="ic">${icon('camera', 26)}</span>
+        <div class="t"><small>A photo would help me check</small><b>${esc(offer.photoHint!)}</b></div>
+        <div class="row"><button class="secondary" type="button" data-act="hint-skip">Not now</button>
+        <button class="primary" type="button" data-act="hint-photo">${icon('camera', 18)}Take photo</button></div></div>`;
+      return;
+    }
     if (asking) {
       // The cloud wants a photo: say exactly of what. Skipping (or moving to another step) is always allowed.
       const what = st.photoOf ?? 'what you are asking about';
@@ -165,7 +190,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       hero.innerHTML = `<div class="hero-step fadein"><span class="kick label">First look</span><div class="t pending"><span class="shimmer">Planning the steps</span></div></div>`;
       return;
     }
-    hero.innerHTML = `<div class="hero-step fadein"><span class="kick label">${icon(KIND_ICON[kind], 16)}<b>${KIND_WORD[kind]}</b> · Step ${String(n).padStart(2, '0')} of ${String(total()).padStart(2, '0')}</span><div class="t">${esc(s?.instruction ?? '')}</div></div>${hint.html}`;
+    hero.innerHTML = `<div class="hero-step fadein"><span class="kick label">${icon(KIND_ICON[kind], 16)}<b>${KIND_WORD[kind]}</b> · Step ${String(n).padStart(2, '0')} of ${String(total()).padStart(2, '0')}</span><div class="t">${esc(s?.instruction ?? '')}</div>${hint.html}</div>`;
   }
 
   // ---------- transcript for the current step ----------
@@ -390,7 +415,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     $v('[data-el=banner]').classList.toggle('hidden', !on);
     ctx.bus.aiWho = on ? 'cloud' : 'device';
   }
-  async function openCam(hint?: { lookFor: string; question: string }) {
+  async function openCam(hint?: { lookFor: string; question: string; exact?: boolean }) {
     ctx.listener.pause();
     try {
       const f = await openCamera(ctx, 'again').result;
@@ -553,7 +578,8 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       case 'hint-photo': {
         const t = hintTurn();
         hintSkipped = t?.at ?? 0;
-        void openCam(t ? { lookFor: t.photoHint!, question: t.heard } : undefined);
+        // A "done" check names the finished step itself; other offers go with the question that led to them.
+        void openCam(t ? (t.photoAsk ? { ...t.photoAsk, exact: true } : { lookFor: t.photoHint!, question: t.heard }) : undefined);
         break;
       }
       case 'retry-q':
@@ -611,6 +637,8 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     if (n < 1 || n > total() || n > reached + 1) return;
     // Moving on skips a photo the cloud asked for, so the step change isn't stuck behind it.
     if (asking) cancelPhoto();
+    // An offered photo belongs to the step being left: drop it, like a photo request.
+    hintSkipped = hintTurn()?.at ?? hintSkipped;
     // Stop talking about the old step right away, so the new one isn't queued behind it.
     ctx.speaker.cancel();
     showFocus = false;

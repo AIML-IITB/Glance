@@ -122,6 +122,7 @@ describe('session boxes from locate', () => {
     await session.whenBoxed();
     const names = session.lastPhoto!.marks.map((m) => m.label);
     expect(names).toContain(S.parts.find((p) => p.id === nearIds.find((id) => id.startsWith('p')))!.name);
-    expect(names).not.toContain('crown'); // highlights stay on the turn, not in the step marks
+    // The look's highlight joins them too, so a follow-up ("how do I pull it?") can mark it (from apratim-ui).
+    expect(names).toContain('crown');
   });
 });
