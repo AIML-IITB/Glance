@@ -1,6 +1,6 @@
 // Firebase setup: App Check, anonymous Auth, Remote Config, Firestore, and the two Firebase AI Logic models.
 import { initializeApp, type FirebaseApp } from 'firebase/app';
-import { initializeAppCheck, ReCaptchaV3Provider, CustomProvider } from 'firebase/app-check';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, CustomProvider } from 'firebase/app-check';
 import { getAuth, signInAnonymously } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 import { getRemoteConfig, fetchAndActivate, getValue, type RemoteConfig } from 'firebase/remote-config';
@@ -69,7 +69,7 @@ async function init(): Promise<GlanceFirebase> {
   const app = initializeApp(firebaseConfig);
   initializeAppCheck(app, {
     provider: recaptchaSiteKey
-      ? new ReCaptchaV3Provider(recaptchaSiteKey)
+      ? new ReCaptchaEnterpriseProvider(recaptchaSiteKey)
       : new CustomProvider({ getToken: () => Promise.reject(new Error('No reCAPTCHA site key: App Check runs on the debug token only.')) }),
     isTokenAutoRefreshEnabled: true,
   });

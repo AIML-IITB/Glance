@@ -9,5 +9,5 @@ export const firebaseConfig = {
 };
 // App Check debug token for localhost (Firebase console → App Check → Manage debug tokens). Never shipped in a production build.
 export const appCheckDebugToken = 'YOUR_DEBUG_TOKEN';
-// reCAPTCHA v3 site key for the hosted site (*.web.app). Empty = debug token only.
+// reCAPTCHA Enterprise (Fraud Defense) site key for the hosted site, score-based, from the same Google Cloud project. Empty = debug token only.
 export const recaptchaSiteKey = '';
