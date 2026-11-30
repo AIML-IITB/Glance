@@ -39,6 +39,14 @@ export function createNativeListener(plugin: SpeechPlugin, opts: NativeListenerO
   let wanted = false;
   let paused = false;
   let running = false;
+  // A start in progress (waiting on the permission check or on start()), and a counter that every pause/stop bumps:
+  // a start that began before a pause must not switch the microphone on after it (it would hear Glance's own voice),
+  // and two starts at once make Android's recogniser answer "busy" and stay off.
+  let starting = false;
+  let gen = 0;
+  // After a failed start, when to try again (the poll retries; the microphone must not stay dead).
+  let retryAt = 0;
+  const RETRY_MS = 1000;
   let latest = '';
   let lastEventAt = 0;
   let poll: unknown = null;
@@ -62,26 +70,42 @@ export function createNativeListener(plugin: SpeechPlugin, opts: NativeListenerO
   };
 
   async function begin() {
-    if (!wanted || paused || running) return;
-    if (!(await askPermission())) {
-      wanted = false;
-      handlers?.onError?.('not-allowed');
-      return;
-    }
-    await subscribe();
-    latest = '';
-    lastEventAt = now();
-    running = true;
+    if (!wanted || paused || running || starting) return;
+    const mine = gen;
+    starting = true;
     try {
-      await plugin.start({ language: 'en-US', maxResults: 1, partialResults: true, popup: false });
-    } catch (e) {
-      running = false;
-      handlers?.onError?.(String((e as Error)?.message ?? e));
+      if (!(await askPermission())) {
+        wanted = false;
+        handlers?.onError?.('not-allowed');
+        return;
+      }
+      await subscribe();
+      // Paused or stopped while waiting: stay off.
+      if (mine !== gen || !wanted || paused) return;
+      latest = '';
+      lastEventAt = now();
+      running = true;
+      try {
+        await plugin.start({ language: 'en-US', maxResults: 1, partialResults: true, popup: false });
+      } catch (e) {
+        running = false;
+        retryAt = now() + RETRY_MS;
+        handlers?.onError?.(String((e as Error)?.message ?? e));
+        return;
+      }
+      // Paused while start() was running: its stop() may have reached the recogniser first, so stop it again.
+      if (mine !== gen) void plugin.stop().catch(() => undefined);
+    } finally {
+      starting = false;
     }
   }
 
   async function tick() {
-    if (!running) return;
+    if (!running) {
+      // Not listening although it should be (a failed start): try again.
+      if (wanted && !paused && !starting && now() >= retryAt) void begin();
+      return;
+    }
     let listening = true;
     try {
       listening = (await plugin.isListening()).listening;
@@ -99,6 +123,7 @@ export function createNativeListener(plugin: SpeechPlugin, opts: NativeListenerO
   const startPolling = () => { poll ??= every(() => void tick(), pollMs); };
   const stopPolling = () => { if (poll !== null) stopEvery(poll); poll = null; };
   const halt = () => {
+    gen++;
     running = false;
     latest = '';
     void plugin.stop().catch(() => undefined);

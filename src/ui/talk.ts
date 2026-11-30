@@ -107,22 +107,20 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     const t = [...st.turns].reverse().find((x) => x.look?.reason !== 'start');
     return t?.photoHint && t.at !== hintSkipped ? t : null;
   }
-  /** A real offer (the cloud or Nano needs to see something): the full photo card, as before, but never waited on. */
+  /** A real offer (the cloud or Nano needs to see something): the camera button pulses. "Done"'s quiet check doesn't. */
   function offerTurn(): Turn | null {
     const t = hintTurn();
     return t && t.photoHint !== DONE_HINT ? t : null;
   }
-  /** The quiet check after "done", under the step card (a full card would hide the next step after every "done"). */
-  function hintHtml(): { key: string; html: string } {
-    const t = hintTurn();
-    if (!t || t.photoHint !== DONE_HINT) return { key: '', html: '' };
-    return {
-      key: `${t.at}|${t.photoHint}`,
-      html: `<div class="photo-hint fadein" role="group" aria-label="A photo would help">
-        <span class="ic">${icon('camera', 18)}</span><span class="msg">A photo would help: <b>${esc(t.photoHint!)}</b></span>
-        <button class="secondary" type="button" data-act="hint-skip">Not now</button>
-        <button class="primary" type="button" data-act="hint-photo">Take photo</button></div>`,
-    };
+  /**
+   * The photo offer as a compact bar laid over the bottom of the photo (any offer, "done"'s check included), so the
+   * step text stays in full view. Never waited on: "Not now", or just talking on, is fine.
+   */
+  function offerBarHtml(t: Turn): string {
+    return `<div class="photo-offer fadein${t.photoHint === DONE_HINT ? ' quiet' : ''}" role="group" aria-label="A photo would help">
+      <span class="ic">${icon('camera', 16)}</span><span class="msg" title="Show me ${esc(t.photoHint!)}">Show me <b>${esc(t.photoHint!)}</b></span>
+      <button class="primary" type="button" data-act="hint-photo">Take photo</button>
+      <button class="close" type="button" data-act="hint-skip" aria-label="Not now">${icon('close', 14)}</button></div>`;
   }
   /** The photo, with what the conversation is about marked, and a caption saying what is marked and who picked it. */
   function photoHtml(): { key: string; html: string } {
@@ -137,19 +135,24 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
           : names.length ? `${!st.scene ? 'Parts found' : st.scene.choices?.length && !st.scene.chosenByUser ? 'Which one' : 'This step'}: ${names.join(', ')}`
             : sh.locating ? '' : 'Nothing from this step is marked on the photo';
     const busy = sh.locating ? '<span class="shimmer">Marking parts</span>' : '';
-    const key = `${session.lastPhoto?.at}|${from}|${showAll}|${sh.locating}|${marks.map((m) => `${m.id ?? m.label}:${m.box.join(',')}`).join(';')}`;
+    const offer = asking ? null : hintTurn();
+    const key = `${session.lastPhoto?.at}|${from}|${showAll}|${sh.locating}|${offer ? `${offer.at}:${offer.photoHint}` : ''}|${marks.map((m) => `${m.id ?? m.label}:${m.box.join(',')}`).join(';')}`;
     // Cloud highlights are blue pencil; parts picked on this device, and the step's own parts, are marked in ink.
     const cls = from === 'cloud' ? '' : ' local';
     const toggle = sh.all.length > marks.length || showAll
       ? `<button class="photo-toggle label" type="button" data-act="all-marks" aria-pressed="${showAll}">${showAll ? 'Back' : 'All parts'}</button>` : '';
-    const html = `<div class="hero-photo fadein">
+    const html = `<div class="hero-photo fadein"><div class="photo-wrap">
       <button class="shot-area hero-shot${cls}" type="button" data-act="zoom-photo" aria-label="Open the photo larger">${shotHtml(sh.frame, `Your photo${names.length ? `, with ${names.join(', ')} marked` : ''}`, marks)}</button>
+      ${offer ? offerBarHtml(offer) : ''}</div>
       <div class="photo-cap"><span class="label">${esc(what)}</span>${busy}${toggle}</div></div>`;
     return { key, html };
   }
-  /** The step card (with the quiet "done" check under it), or the card for a photo Glance asked for or offered. */
+  /**
+   * The step card, or the card for a photo Glance asked for. An offer sits on the photo; only with no photo yet
+   * (a resumed session) does it take the step card's place.
+   */
   function stepHtml(n: number, offer: Turn | null): { key: string; html: string } {
-    if (offer) {
+    if (offer && !session.shown()) {
       // Same card as a photo request, but Glance carries on: "Not now" (or just talking on) is fine.
       return { key: `offer|${offer.at}|${offer.photoHint}`, html: `<div class="photo-ask glass fadein" role="group" aria-label="Photo request">
         <span class="ic">${icon('camera', 26)}</span>
@@ -172,10 +175,9 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       return { key: 'pending', html: `<div class="hero-step fadein"><span class="kick label">First look</span><div class="t pending"><span class="shimmer">Planning the steps</span></div></div>` };
     }
     const kind = s.kind ?? 'action';
-    const hint = hintHtml();
     return {
-      key: `${n}|${s.instruction}|${total()}|${hint.key}`,
-      html: `<div class="hero-step fadein"><span class="kick label">${icon(KIND_ICON[kind], 16)}<b>${KIND_WORD[kind]}</b> · Step ${String(n).padStart(2, '0')} of ${String(total()).padStart(2, '0')}</span><div class="t">${esc(s.instruction)}</div>${hint.html}</div>`,
+      key: `${n}|${s.instruction}|${total()}`,
+      html: `<div class="hero-step fadein"><span class="kick label">${icon(KIND_ICON[kind], 16)}<b>${KIND_WORD[kind]}</b> · Step ${String(n).padStart(2, '0')} of ${String(total()).padStart(2, '0')}</span><div class="t">${esc(s.instruction)}</div></div>`,
     };
   }
   /** Repaints one part of the hero only when its content changed (the photo doesn't flicker on every word). */
@@ -294,12 +296,20 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   }
 
   // Pop-up with Retry / Confirm for what the user just said.
+  // What was heard is shown in the pop-up itself (on a phone the pop-up would otherwise cover it), so it can be
+  // checked before it is sent.
   const confirmPop = el(`<div class="q-pop glass" role="group" aria-label="Send what you said?">
-    <button class="secondary" type="button" data-act="retry-q">${icon('mic', 18)}Retry</button>
-    <button class="primary" type="button" data-act="confirm-q">${icon('check', 18, 3)}Confirm</button></div>`);
+    <p class="q-heard"><span class="label">You said</span><span data-el="qheard"></span></p>
+    <div class="q-row"><button class="secondary" type="button" data-act="retry-q">${icon('mic', 18)}Retry</button>
+    <button class="primary" type="button" data-act="confirm-q" aria-label="Send to Glance">${icon('check', 18, 3)}Send</button></div></div>`);
   function showConfirm(on: boolean) {
     queueMicrotask(paintStatus);
-    if (on) { view.append(confirmPop); confirmPop.classList.remove('out'); return; }
+    if (on) {
+      confirmPop.querySelector<HTMLElement>('[data-el=qheard]')!.textContent = pending;
+      view.append(confirmPop);
+      confirmPop.classList.remove('out');
+      return;
+    }
     confirmPop.classList.add('out');
     window.setTimeout(() => { if (!pending) confirmPop.remove(); }, 200);
   }
@@ -370,27 +380,67 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
   });
   const offPhase = ctx.bus.onPhase((p) => { thinking = waitingIntro && p === 'idle' ? 'look' : p; paintTranscript(); });
 
+  // One spoken question can span several recognition results (Android's recogniser stops after a short pause and is
+  // restarted). They are collected here, and the question ends after SILENCE_MS with no new words, once something
+  // was said: then the mic turns itself off and the Retry / Send pop-up shows what was heard. "No new words", not
+  // silence: a recogniser event that repeats the same text (background noise) does not keep the mic open.
+  const SILENCE_MS = 1000;
+  let heard = '';
+  let silenceTimer = 0;
+  const joinSaid = (...xs: string[]) => xs.map((x) => x.trim()).filter(Boolean).join(' ');
+  function armSilence() {
+    window.clearTimeout(silenceTimer);
+    silenceTimer = window.setTimeout(endUtterance, SILENCE_MS);
+  }
+  function clearUtterance() {
+    window.clearTimeout(silenceTimer);
+    silenceTimer = 0;
+    heard = '';
+    interim = '';
+  }
+  function setMic(on: boolean) {
+    micMuted = !on;
+    micBtn.setAttribute('aria-pressed', String(on));
+  }
+  function endUtterance() {
+    // `interim` already holds the whole question so far (earlier parts plus the latest words).
+    const t = (interim || heard).trim();
+    clearUtterance();
+    if (!t || micMuted) { paintTranscript(); return; }
+    pending = t;
+    setMic(false);
+    ctx.listener.pause();
+    paintTranscript();
+    showConfirm(true);
+  }
   function listen() {
     if (!ctx.listener.supported) { micBtn.disabled = true; return; }
     ctx.listener.start({
-      onInterim: (t) => { interim = t; paintTranscript(); },
+      onInterim: (t) => {
+        if (micMuted || pending) return;
+        const now = joinSaid(heard, t);
+        if (now === interim) return; // no new words
+        interim = now;
+        armSilence();
+        paintTranscript();
+      },
       onError: (e) => {
         // Blocked or unavailable microphone: turn the mic off and say so, instead of showing "Listening".
         if (!/not-allowed|service-not-allowed|audio-capture|permission|denied/i.test(e)) return;
-        micMuted = true;
-        interim = '';
-        micBtn.setAttribute('aria-pressed', 'false');
+        clearUtterance();
+        setMic(false);
         ctx.listener.pause();
         showNote('Microphone is blocked: allow it, or tap Type');
       },
       onFinal: (t) => {
-        interim = '';
-        paintStatus();
-        if (!t.trim()) return;
-        pending = t.trim();
-        ctx.listener.pause();
+        if (micMuted || pending || !t.trim()) { paintStatus(); return; }
+        // Part of the question: keep listening until SILENCE_MS with no new words. A final that only confirms the
+        // words already shown (the usual case) is not new, so it doesn't restart the wait.
+        const before = interim;
+        heard = joinSaid(heard, t);
+        interim = heard;
+        if (interim !== before || !silenceTimer) armSilence();
         paintTranscript();
-        showConfirm(true);
       },
     });
     // Don't listen to Glance's own voice (the intro may still be playing).
@@ -611,8 +661,18 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
         const q = pending;
         pending = '';
         showConfirm(false);
-        if (!micMuted) ctx.listener.resume();
-        if (t.dataset.act === 'confirm-q') void ask(q); else paintTranscript();
+        clearUtterance();
+        if (t.dataset.act === 'confirm-q') {
+          // Sent: the mic stays off until the user taps it for the next question.
+          void ask(q);
+        } else {
+          // Say it again: the mic comes back on.
+          setMic(true);
+          ctx.speaker.cancel();
+          ctx.listener.resume();
+          paintTranscript();
+          paintStatus();
+        }
         break;
       }
       case 'text': openText(); break;
@@ -630,10 +690,10 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
       }
       case 'camera': closeOverlay(); void openCam(); break;
       case 'mic':
-        micMuted = !micMuted;
-        micBtn.setAttribute('aria-pressed', String(!micMuted));
-        // Turning the mic on interrupts Glance, so it never listens to its own voice.
-        if (micMuted) { ctx.listener.pause(); interim = ''; }
+        setMic(micMuted);
+        // Turning the mic on interrupts Glance, so it never listens to its own voice. Turning it off drops what was
+        // heard so far (nothing is sent without the Send tick).
+        if (micMuted) { ctx.listener.pause(); clearUtterance(); paintTranscript(); }
         else { ctx.speaker.cancel(); ctx.listener.resume(); }
         paintStatus();
         break;
@@ -708,6 +768,7 @@ export function showTalk(ctx: Ctx, session: GlanceSession, onFinish: () => void,
     },
     destroy() {
       cancelPhoto();
+      window.clearTimeout(silenceTimer);
       offWord(); offSpeaking(); offPhase(); offUpdate();
       ctx.listener.stop();
       leave(view);
